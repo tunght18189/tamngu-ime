@@ -63,6 +63,14 @@ def _tap(win32, vk, shift=False):
         win32.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
 
 
+def _tap_ctrl(win32, vk):
+    for v, flags in [(0x11, 0), (vk, 0), (vk, win32.KEYEVENTF_KEYUP), (0x11, win32.KEYEVENTF_KEYUP)]:
+        inp = win32.INPUT()
+        inp.type = win32.INPUT_KEYBOARD
+        inp.ki = win32.KEYBDINPUT(v, 0, flags, 0, 0)
+        win32.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
+
+
 def _title(win32, hwnd):
     buf = ctypes.create_unicode_buffer(512)
     win32.user32.GetWindowTextW(hwnd, buf, 512)
@@ -105,17 +113,23 @@ def test_thunderbird_compose(tmp_path, monkeypatch):
     profile = tmp_path / "tbprofile"
     profile.mkdir()
     (profile / "prefs.js").write_text(PREFS, encoding="utf-8")
-    proc = subprocess.Popen([TB, "-no-remote", "-profile", str(profile),
-                             "-compose", "to='a@example.com',subject='probe'"])
+    proc = subprocess.Popen([TB, "-no-remote", "-profile", str(profile)])
     try:
         compose = None
+        main = None
         end = time.time() + 90
         while time.time() < end:
             fg = win32.user32.GetForegroundWindow()
             t = _title(win32, fg)
             if fg and win32.window_app(fg) == "thunderbird.exe":
-                print("  cửa sổ trước:", repr(t), flush=True)
-                if "probe" in t.lower() or "write" in t.lower() or "soạn" in t.lower():
+                if main is None and "Mozilla Thunderbird" in t and not t.startswith("Home"):
+                    main = fg
+                    print("  cửa sổ chính:", repr(t), flush=True)
+                    time.sleep(3)
+                    _tap_ctrl(win32, ord("N"))  # Thư mới
+                    print("  đã bấm Ctrl+N", flush=True)
+                elif main is not None and fg != main:
+                    print("  cửa sổ mới:", repr(t), flush=True)
                     compose = fg
                     break
             time.sleep(1)
