@@ -183,8 +183,6 @@ Mỗi lần push lên `main`, GitHub Actions chạy test trên Linux và Windows
 2. Trên GitHub: **Releases → Draft a new release** → *Choose a tag* gõ `v0.3.0` → *Create new tag* → viết ghi chú → **Publish release**.
 3. Khoảng 1–2 phút sau, GitHub Actions tự build và gắn `TamNgu.exe` vào bản phát hành đó.
 
-Hoặc từ máy tính: `git tag v0.3.0 && git push origin v0.3.0`.
-
 ## Giới hạn đã biết
 
 - Không gõ được vào cửa sổ chạy quyền Administrator trừ khi chạy bộ gõ bằng quyền Administrator.
