@@ -33,7 +33,8 @@ class Host(Protocol):
 
     def post(self, fn: Callable[[], None]) -> None: ...
     def autostart_enabled(self) -> bool: ...
-    def apply_settings(self, cfg: dict, app_modes: dict[str, str], autostart: bool) -> None: ...
+    def apply_settings(self, cfg: dict, app_modes: dict[str, str], autostart: bool,
+                       field_modes: dict[str, dict[str, str]] | None = None) -> None: ...
 
 
 def pretty(text: str) -> str:
@@ -61,6 +62,8 @@ class SettingsWindow:
         self.work = copy.deepcopy(host.cfg)
         with self.ctl.lock:
             self.memory: dict[str, str] = dict(self.ctl.app_modes)
+            self.field_memory: dict[str, dict[str, str]] = {
+                a: dict(m) for a, m in self.ctl.field_modes.items()}
         self.autostart = tk.BooleanVar(value=host.autostart_enabled())
         self._capturing: str | None = None
 
@@ -77,6 +80,7 @@ class SettingsWindow:
         nb.add(self._tab_vietnamese(nb), text="  Tiếng Việt  ")
         nb.add(self._tab_chinese(nb), text="  Tiếng Trung  ")
         nb.add(self._tab_apps(nb), text="  Ứng dụng  ")
+        nb.add(self._tab_fields(nb), text="  Ô nhập liệu  ")
         self.notebook = nb
 
         bar = ttk.Frame(outer, padding=(0, 10, 0, 0))
@@ -374,6 +378,102 @@ class SettingsWindow:
         ttk.Button(row, text="Chuyển thành cố định", command=self._memory_to_rule).pack(side="left")
         return f
 
+    # ------------------------------------------------------------ thẻ Ô nhập liệu
+    FIELD_CHOICES = ["Giữ nguyên", *MODE_LABELS.values()]
+
+    def _tab_fields(self, nb) -> ttk.Frame:
+        f = ttk.Frame(nb, padding=12)
+        ttk.Label(f, wraplength=620, justify="left", text=(
+            "Đổi ngôn ngữ theo ô đang nhập trong cùng một cửa sổ. Ví dụ soạn thư Thunderbird: "
+            "ô To, Cc, Subject dùng English để gõ địa chỉ email; phần nội dung dùng Tiếng Việt.")
+        ).pack(anchor="w", pady=(0, 8))
+
+        g = self._group(f, "Ứng dụng theo dõi ô nhập")
+        frame = ttk.Frame(g)
+        frame.pack(fill="x")
+        t = ttk.Treeview(frame, columns=("app", "single", "multi"), show="headings", height=5)
+        t.heading("app", text="Ứng dụng")
+        t.heading("single", text="Ô một dòng (To, Subject…)")
+        t.heading("multi", text="Vùng soạn thảo (nội dung)")
+        t.column("app", width=170)
+        t.column("single", width=200)
+        t.column("multi", width=200)
+        t.pack(fill="x")
+        self.fields_tree = t
+
+        row = ttk.Frame(g)
+        row.pack(fill="x", pady=(6, 0))
+        self.field_app = tk.StringVar(master=self.win)
+        self.field_single = tk.StringVar(master=self.win, value=MODE_LABELS["en"])
+        self.field_multi = tk.StringVar(master=self.win, value=MODE_LABELS["vi"])
+        ttk.Entry(row, textvariable=self.field_app, width=18).pack(side="left")
+        ttk.Combobox(row, textvariable=self.field_single, values=self.FIELD_CHOICES,
+                     state="readonly", width=12).pack(side="left", padx=4)
+        ttk.Combobox(row, textvariable=self.field_multi, values=self.FIELD_CHOICES,
+                     state="readonly", width=12).pack(side="left", padx=4)
+        ttk.Button(row, text="Thêm / Sửa", command=self._add_field_app).pack(side="left", padx=4)
+        ttk.Button(row, text="Xoá", command=self._remove_field_apps).pack(side="left")
+        t.bind("<<TreeviewSelect>>", self._field_selected)
+
+        g = self._group(f, "Ghi nhớ từng ô")
+        ttk.Label(g, wraplength=620, justify="left", foreground="#57606a", text=(
+            "Khi đang ở một ô mà bạn đổi ngôn ngữ bằng phím tắt, bộ gõ nhớ riêng cho ô đó "
+            "(vd muốn Subject gõ tiếng Việt). Lần đầu mở ứng dụng, hãy bấm vào ô một lần "
+            "để bộ gõ bắt đầu nhận diện.")).pack(anchor="w")
+        row = ttk.Frame(g)
+        row.pack(fill="x", pady=(6, 0))
+        self.field_mem_label = ttk.Label(row)
+        self.field_mem_label.pack(side="left")
+        ttk.Button(row, text="Quên các ô đã nhớ", command=self._forget_fields).pack(side="right")
+        return f
+
+    @staticmethod
+    def _choice_to_mode(label: str) -> str:
+        return LABEL_MODES.get(label, "")
+
+    @staticmethod
+    def _mode_to_choice(mode: str) -> str:
+        return MODE_LABELS.get(mode, "Giữ nguyên")
+
+    def _fill_fields(self) -> None:
+        t = self.fields_tree
+        t.delete(*t.get_children())
+        for app, rule in sorted(self.work.get("field_apps", {}).items()):
+            t.insert("", "end", iid=app, values=(app, self._mode_to_choice(rule.get("single", "")),
+                                                  self._mode_to_choice(rule.get("multi", ""))))
+        n = sum(len(m) for m in self.field_memory.values())
+        self.field_mem_label.configure(text=f"Đang nhớ riêng {n} ô." if n else "Chưa nhớ riêng ô nào.")
+
+    def _field_selected(self, _event=None) -> None:
+        sel = self.fields_tree.selection()
+        if not sel:
+            return
+        rule = self.work.get("field_apps", {}).get(sel[0], {})
+        self.field_app.set(sel[0])
+        self.field_single.set(self._mode_to_choice(rule.get("single", "")))
+        self.field_multi.set(self._mode_to_choice(rule.get("multi", "")))
+
+    def _add_field_app(self) -> None:
+        app = normalize_app(self.field_app.get())
+        if not app:
+            return
+        self.work.setdefault("field_apps", {})[app] = {
+            "single": self._choice_to_mode(self.field_single.get()),
+            "multi": self._choice_to_mode(self.field_multi.get()),
+        }
+        self.field_app.set("")
+        self._fill_fields()
+
+    def _remove_field_apps(self) -> None:
+        for iid in self.fields_tree.selection():
+            self.work.get("field_apps", {}).pop(iid, None)
+            self.field_memory.pop(iid, None)
+        self._fill_fields()
+
+    def _forget_fields(self) -> None:
+        self.field_memory.clear()
+        self._fill_fields()
+
     def _fill_tree(self, tree: ttk.Treeview, data: dict[str, str]) -> None:
         tree.delete(*tree.get_children())
         for app in sorted(data):
@@ -424,6 +524,7 @@ class SettingsWindow:
             self._set_hotkey(name, cfg["hotkeys"].get(name, ""))
         self._fill_tree(self.rules_tree, cfg.get("app_rules", {}))
         self._fill_tree(self.mem_tree, self.memory)
+        self._fill_fields()
 
     def collect(self) -> dict:
         cfg = self.work
@@ -448,7 +549,7 @@ class SettingsWindow:
         self._stop_capture()
         rules = self.work.get("app_rules", {})
         self.work = copy.deepcopy(config.DEFAULTS)
-        self.work["app_rules"] = rules
+        self.work["app_rules"] = rules  # danh sách ứng dụng cố định giữ nguyên
         self.work["last_mode"] = self.host.cfg.get("last_mode", "vi")
         self.load_values(self.work)
 
@@ -460,7 +561,8 @@ class SettingsWindow:
             return False
         cfg = self.collect()
         cfg["last_mode"] = self.host.cfg.get("last_mode", cfg.get("last_mode"))
-        self.host.apply_settings(copy.deepcopy(cfg), dict(self.memory), bool(self.autostart.get()))
+        self.host.apply_settings(copy.deepcopy(cfg), dict(self.memory), bool(self.autostart.get()),
+                                 copy.deepcopy(self.field_memory))
         return True
 
     def ok(self) -> None:

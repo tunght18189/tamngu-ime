@@ -181,13 +181,13 @@ def test_settings_window(tmp_path, monkeypatch):
         def autostart_enabled(self):
             return False
 
-        def apply_settings(self, cfg, modes, autostart):
+        def apply_settings(self, cfg, modes, autostart, field_modes=None):
             Host.applied = (cfg, modes, autostart)
 
     host = Host()
     try:
         w = SettingsWindow(root, host)
-        for i in range(5):
+        for i in range(6):
             w.notebook.select(i)
             root.update()
         w._start_capture("cycle")

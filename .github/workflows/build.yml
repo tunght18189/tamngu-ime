@@ -12,6 +12,10 @@ on:
 permissions:
   contents: write
 
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+
 # Không cho hai lần chạy cùng một phiên bản/nhánh chạy song song (tránh gắn file chồng lên nhau)
 concurrency:
   group: build-${{ github.ref }}
