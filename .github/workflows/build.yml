@@ -1,0 +1,51 @@
+name: Test & Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest
+      - run: pytest -q
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Cài thư viện
+        run: pip install -r requirements.txt pytest pyinstaller
+      - name: Chạy test (gồm test trên Windows thật)
+        run: pytest -q -rs
+      - name: Build TamNgu.exe
+        run: |
+          python tools/make_icon.py tamngu.ico
+          pyinstaller --noconfirm --onefile --windowed --name TamNgu `
+            --icon tamngu.ico `
+            --add-data "data/pinyin.tsv.gz;data" `
+            --hidden-import pystray._win32 `
+            main.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TamNgu-windows
+          path: dist/TamNgu.exe
+      - name: Đăng bản phát hành (khi push tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/TamNgu.exe

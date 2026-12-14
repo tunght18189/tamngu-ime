@@ -1,0 +1,7 @@
+-r requirements.txt
+pytest>=8
+pyinstaller>=6
+# chỉ cần khi tạo lại từ điển (tools/build_dict.py)
+jieba>=0.42
+pypinyin>=0.50
+opencc-python-reimplemented>=0.1.7

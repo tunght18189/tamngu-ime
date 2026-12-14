@@ -1,0 +1,143 @@
+# Tam Ngữ IME
+
+Bộ gõ 3 ngôn ngữ cho Windows, viết bằng Python, dùng cá nhân:
+
+| Chế độ | Biểu tượng | Cách gõ |
+|---|---|---|
+| **English** | `EN` (xám) | Gõ bình thường, bộ gõ không can thiệp |
+| **Tiếng Việt** | `VI` (đỏ) | Telex: `aa`→â, `aw`→ă, `ow`→ơ, `uw`/`w`→ư, `dd`→đ, dấu `s f r x j`, xoá dấu `z` |
+| **中文 Pinyin** | `中` / `繁` (xanh lá) | Gõ pinyin → chọn chữ bằng số `1-9` hoặc `Space`. Có giản thể và phồn thể |
+
+## Cài đặt
+
+### Cách 1: tải file .exe (không cần cài Python)
+
+1. Vào tab **Actions** của repo → chọn lần chạy mới nhất của *Test & Build* → tải **TamNgu-windows** (file zip chứa `TamNgu.exe`).
+   Hoặc nếu bạn đã tạo bản phát hành (xem phía dưới) thì tải ở mục **Releases**.
+2. Chạy `TamNgu.exe`. Biểu tượng bộ gõ xuất hiện ở khay hệ thống (góc phải taskbar, có thể nằm trong mũi tên `^`).
+3. Windows SmartScreen có thể cảnh báo vì file chưa ký số: bấm **More info → Run anyway**.
+
+### Cách 2: chạy từ mã nguồn
+
+```bat
+git clone https://github.com/tunght18189/tamngu-ime.git
+cd tamngu-ime
+py -m pip install -r requirements.txt
+pyw main.py
+```
+
+> Hãy đặt bàn phím Windows ở **English (US)** và tắt Unikey/EVKey/bộ gõ khác để không bị gõ chồng.
+
+## Phím tắt
+
+| Phím | Tác dụng |
+|---|---|
+| `Ctrl + Shift + Space` | Xoay vòng EN → VI → 中 |
+| `Alt + Z` | Bật/tắt nhanh tiếng Việt (VI ↔ EN) |
+| `Ctrl + Shift + F` | Giản thể ↔ phồn thể (khi đang ở chế độ 中) |
+| Bấm chuột trái vào biểu tượng khay | Xoay vòng chế độ |
+
+Khi đang gõ pinyin:
+
+| Phím | Tác dụng |
+|---|---|
+| `1`–`9` | Chọn chữ theo số |
+| `Space` | Chọn chữ đang tô xanh |
+| `Enter` | Gõ ra nguyên chữ cái latinh |
+| `-` `=` / `PgUp` `PgDn` | Lật trang |
+| `←` `→` `↑` `↓` | Di chuyển ô chọn |
+| `'` | Ngắt âm tiết (`xi'an` → 西安) |
+| `Esc` | Huỷ |
+| `Backspace` | Xoá một chữ cái pinyin |
+
+Gõ tắt chữ đầu cũng được: `bjdx` → 北京大学. Gõ dài như `nihaoshijie` thì chọn dần từng cụm. Từ bạn hay chọn sẽ tự lên đầu danh sách.
+Ở chế độ 中, dấu câu tự đổi sang kiểu Trung Quốc: `,`→`，` `.`→`。` `?`→`？` `!`→`！` …
+
+## Tiếng Việt – vài điểm hay
+
+- Gõ dấu tự do: `tieengs`, `tieesng`, `tiengse` đều ra **tiếng**.
+- Tự khôi phục từ tiếng Anh: `class`, `windows`, `string`, `google` giữ nguyên.
+- Gõ lặp để huỷ: `ass` → `as`, `aaa` → `aa`, `ddd` → `dd`, `ww` → `w`.
+- `xoong` gõ là `xooong`.
+- Kiểu đặt dấu cũ (**hòa, thúy**) hoặc mới (**hoà, thuý**): đổi trong menu khay.
+
+## Cấu hình
+
+Menu khay → **Mở file cấu hình** (`%APPDATA%\TamNgu\config.json`). Sửa xong chọn **Tải lại cấu hình**.
+
+```jsonc
+{
+  "start_mode": "vi",            // en | vi | zh
+  "remember_mode": true,         // nhớ chế độ dùng lần cuối
+  "tone_style": "old",           // old = hòa | new = hoà
+  "w_as_u": true,                // w đứng riêng thành ư
+  "zh_traditional": false,       // true = phồn thể
+  "zh_fullwidth_punct": true,    // dấu câu kiểu Trung Quốc
+  "zh_page_size": 7,             // số chữ mỗi trang (1-9)
+  "zh_font_size": 14,
+  "show_osd": true,              // hiện thông báo khi đổi chế độ
+  "hotkeys": {
+    "cycle": "ctrl+shift+space",
+    "english": "", "vietnamese": "", "chinese": "",
+    "toggle_vi_en": "alt+z",
+    "toggle_traditional": "ctrl+shift+f"
+  }
+}
+```
+
+Phím tắt viết dạng `ctrl+alt+shift+win+<phím>`, phím là `a`–`z`, `0`–`9`, `space`, `f1`–`f12`, `` ` ``, `tab`… Để `""` nếu không dùng.
+
+Nhật ký lỗi: `%APPDATA%\TamNgu\tamngu.log`.
+
+## Cách hoạt động
+
+Bộ gõ dùng *low-level keyboard hook* của Windows (giống Unikey): bắt từng phím, tính lại chữ, rồi xoá ký tự cũ bằng Backspace và gửi chữ mới bằng `SendInput` dạng Unicode.
+
+```
+main.py
+tamngu/
+  telex.py       engine Telex (không phụ thuộc Windows)
+  pinyin.py      engine Pinyin + từ điển + ghi nhớ từ hay dùng
+  controller.py  quyết định chặn phím / gửi chữ cho từng chế độ
+  keys.py        mã phím, phân tích phím tắt
+  win32.py       hook bàn phím/chuột, SendInput, vị trí con trỏ (ctypes)
+  ui.py          cửa sổ chọn chữ Hán, thông báo đổi chế độ (Tkinter)
+  tray.py        biểu tượng khay hệ thống (pystray)
+  app.py         ghép mọi thứ lại, khởi động cùng Windows
+data/pinyin.tsv.gz   ~110.000 từ/chữ Hán kèm tần suất, giản thể + phồn thể
+tools/build_dict.py  tạo lại từ điển
+tests/               test (phần Windows chỉ chạy trên Windows)
+```
+
+## Phát triển
+
+```bat
+py -m pip install -r requirements-dev.txt
+py -m pytest -q
+```
+
+Tạo lại từ điển (nguồn: [jieba](https://github.com/fxsjy/jieba) cho tần suất từ, [pypinyin](https://github.com/mozillazg/python-pinyin) cho phiên âm, [OpenCC](https://github.com/yichen0831/opencc-python) cho phồn thể):
+
+```bat
+py tools\build_dict.py --min-freq 10
+```
+
+Mỗi lần push lên `main`, GitHub Actions chạy test trên Linux và Windows rồi build `TamNgu.exe`.
+Muốn có bản phát hành để tải ở mục Releases:
+
+```bat
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+## Giới hạn đã biết
+
+- Không gõ được vào cửa sổ chạy quyền Administrator trừ khi chạy bộ gõ bằng quyền Administrator.
+- Một số ô có tự hoàn thành (thanh địa chỉ trình duyệt) đôi khi nuốt ký tự khi bộ gõ xoá–gõ lại; nếu gặp, gõ tiếp hoặc tắt tiếng Việt tạm thời.
+- Game và phần mềm điều khiển từ xa có thể không nhận ký tự Unicode gửi giả lập.
+- Phần mềm diệt virus có thể cảnh báo vì chương trình dùng keyboard hook (giống mọi bộ gõ kiểu Unikey).
+- Vị trí cửa sổ chọn chữ Hán lấy theo con trỏ soạn thảo; ứng dụng nào không báo vị trí con trỏ thì cửa sổ hiện cạnh chuột.
+
+## Giấy phép
+
+MIT. Từ điển được tạo từ dữ liệu của jieba (MIT), pypinyin (MIT) và OpenCC (Apache-2.0).

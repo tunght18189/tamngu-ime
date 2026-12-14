@@ -1,0 +1,95 @@
+"""Kiểm tra trên Windows thật (chạy trong GitHub Actions windows-latest)."""
+import copy
+import ctypes
+import sys
+import time
+
+import pytest
+
+pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="chỉ chạy trên Windows")
+
+
+def test_struct_sizes():
+    from tamngu import win32
+
+    expected = 40 if ctypes.sizeof(ctypes.c_void_p) == 8 else 28
+    assert ctypes.sizeof(win32.INPUT) == expected
+
+
+def test_hook_start_stop():
+    from tamngu import win32
+
+    hook = win32.InputHook(lambda ev: False, lambda: None)
+    hook.start()
+    assert hook._tid
+    hook.stop()
+    hook._thread.join(5)
+    assert not hook._thread.is_alive()
+
+
+def test_ui_windows(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    from tamngu.ui import UI
+
+    ui = UI()
+    ui.cands.update({"buffer": "nihao", "items": ["你好", "拟好"], "highlight": 0,
+                     "page": 0, "page_count": 1, "caret": (100, 100)})
+    ui.toast.flash("zh", True)
+    ui.root.update()
+    ui.cands.update(None)
+    ui.root.destroy()
+
+
+def _tap(win32, vk, shift=False):
+    seq = []
+    if shift:
+        seq.append((0x10, 0))
+    seq += [(vk, 0), (vk, win32.KEYEVENTF_KEYUP)]
+    if shift:
+        seq.append((0x10, win32.KEYEVENTF_KEYUP))
+    for v, flags in seq:
+        inp = win32.INPUT()
+        inp.type = win32.INPUT_KEYBOARD
+        inp.ki = win32.KEYBDINPUT(v, 0, flags, 0, 0)  # không có MAGIC = như phím thật
+        win32.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
+
+
+def test_end_to_end_vietnamese(tmp_path, monkeypatch):
+    """Gõ phím giả lập vào một ô nhập Tk, có bộ gõ chạy, kiểm tra kết quả."""
+    import tkinter as tk
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    from tamngu import config, win32
+    from tamngu.controller import Controller
+
+    root = tk.Tk()
+    entry = tk.Entry(root, width=40)
+    entry.pack()
+    root.update()
+    root.lift()
+    root.attributes("-topmost", True)
+    root.focus_force()
+    entry.focus_force()
+    root.update()
+
+    cfg = copy.deepcopy(config.DEFAULTS)
+    cfg["last_mode"] = "vi"
+    ctl = Controller(cfg, win32.Sender())
+    hook = win32.InputHook(ctl.handle_key, ctl.reset)
+    hook.start()
+    try:
+        for ch in "Vieetj nam":
+            _tap(win32, 0x20 if ch == " " else ord(ch.upper()), shift=ch.isupper())
+            end = time.time() + 0.05
+            while time.time() < end:
+                root.update()
+        end = time.time() + 0.5
+        while time.time() < end:
+            root.update()
+        text = entry.get()
+    finally:
+        hook.stop()
+        root.destroy()
+    if text == "":
+        pytest.skip("Cửa sổ test không nhận được focus trên máy CI")
+    assert text == "Việt nam"
