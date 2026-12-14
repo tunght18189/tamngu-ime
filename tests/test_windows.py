@@ -75,6 +75,9 @@ def test_end_to_end_vietnamese(tmp_path, monkeypatch):
     from tamngu import config, win32
     from tamngu.controller import Controller
 
+    # Ô nhập của test thuộc cùng tiến trình với bộ gõ; bộ gõ cố ý không biến đổi phím
+    # trong cửa sổ của chính nó (bảng điều khiển), nên ở đây giả làm ứng dụng bên ngoài.
+    monkeypatch.setattr(win32, "_OWN_PID", -1)
     root = _new_tk()
     entry = tk.Entry(root, width=40)
     entry.pack()
