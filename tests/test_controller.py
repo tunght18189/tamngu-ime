@@ -329,3 +329,92 @@ def test_hotkey_text_roundtrip():
         assert parse_hotkey(t).to_text() == t
     assert parse_hotkey("ctrl") is None
     assert parse_hotkey("Control + Shift").pretty() == "Ctrl + Shift"
+
+
+# ------------------------------------------------ ngôn ngữ theo ô nhập liệu (Thunderbird)
+
+TB = "thunderbird.exe"
+COMPOSE = 500  # mã cửa sổ soạn thư
+
+
+def make_tb(start="vi", **over):
+    ctl, app, events, saved = make_mem("app", start=start, **over)
+    ctl.on_focus(COMPOSE, "Thunderbird.exe")
+    return ctl, app, events, saved
+
+
+def test_thunderbird_compose_fields():
+    ctl, app, events, _ = make_tb("vi")
+    ctl.on_field(COMPOSE, TB, "combobox", "To")
+    assert ctl.mode == "en"
+    type_text(ctl, app, "hoangthanhtungs")  # địa chỉ email không bị thành tiếng Việt
+    assert app.text == "hoangthanhtungs"
+    ctl.on_field(COMPOSE, TB, "text", "Subject")
+    assert ctl.mode == "en"
+    ctl.on_field(COMPOSE, TB, "document", "Write: (no subject) - Thunderbird")
+    assert ctl.mode == "vi"
+    app.text = ""
+    type_text(ctl, app, "Chaof banj")
+    assert app.text == "Chào bạn"
+    ctl.on_field(COMPOSE, TB, "text", "Subject")
+    assert ctl.mode == "en"
+
+
+def test_field_learns_manual_change():
+    ctl, app, events, saved = make_tb("vi")
+    ctl.on_field(COMPOSE, TB, "text", "Subject")
+    assert ctl.mode == "en"
+    ctl.set_mode("vi")  # người dùng muốn tiêu đề tiếng Việt
+    assert saved[-1] is not None and ctl.field_modes[TB] == {"text:Subject": "vi"}
+    ctl.on_field(COMPOSE, TB, "document", "x")
+    ctl.on_field(COMPOSE, TB, "combobox", "To")
+    assert ctl.mode == "en"  # To vẫn English
+    ctl.on_field(COMPOSE, TB, "text", "Subject")
+    assert ctl.mode == "vi"  # Subject đã nhớ tiếng Việt
+    # cửa sổ soạn thư mới vẫn nhớ
+    ctl.on_focus(COMPOSE + 1, TB)
+    ctl.on_field(COMPOSE + 1, TB, "text", "Subject")
+    assert ctl.mode == "vi"
+
+
+def test_document_ignores_changing_name():
+    ctl, app, events, _ = make_tb("en")
+    ctl.on_field(COMPOSE, TB, "document", "Write: Hello")
+    ctl.set_mode("zh")
+    ctl.on_field(COMPOSE, TB, "text", "Subject")
+    ctl.on_field(COMPOSE, TB, "document", "Write: Another subject")
+    assert ctl.mode == "zh"
+
+
+def test_other_roles_do_not_switch():
+    ctl, app, events, _ = make_tb("vi")
+    ctl.on_field(COMPOSE, TB, "pushbutton", "Send")
+    assert ctl.mode == "vi"
+    ctl.set_mode("en")  # đổi khi đang ở nút bấm: không gắn vào ô nào
+    assert TB not in ctl.field_modes
+
+
+def test_field_resets_typing():
+    ctl, app, events, _ = make_tb("vi")
+    ctl.on_field(COMPOSE, TB, "document", "x")
+    type_text(ctl, app, "vieet")
+    ctl.on_field(COMPOSE, TB, "text", "Subject")
+    ctl.on_field(COMPOSE, TB, "document", "x")
+    type_text(ctl, app, "j")
+    assert app.text == "viêtj"
+
+
+def test_non_field_app_ignored():
+    ctl, app, events, _ = make_mem("app", start="vi")
+    ctl.on_focus(1, "zalo.exe")
+    assert not ctl.is_field_app("zalo.exe")
+    ctl.on_field(1, "zalo.exe", "text", "Search")
+    assert ctl.mode == "vi"
+
+
+def test_field_memory_roundtrip(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    config.save_field_memory({TB: {"text:Subject": "vi"}})
+    assert config.load_field_memory() == {TB: {"text:Subject": "vi"}}
+    cfg = config.load()
+    assert cfg["field_apps"][TB] == {"single": "en", "multi": "vi"}

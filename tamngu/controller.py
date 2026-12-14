@@ -21,6 +21,23 @@ log = logging.getLogger(__name__)
 
 MODES = ("en", "vi", "zh")
 MEMORY_SCOPES = ("off", "app", "window")
+SINGLE_LINE_ROLES = {"text", "combobox"}  # ô một dòng: To, Cc, Subject, ô tìm kiếm...
+MULTI_LINE_ROLES = {"document"}  # vùng soạn thảo: nội dung thư, văn bản...
+
+
+def field_kind(role: str) -> str:
+    if role in MULTI_LINE_ROLES:
+        return "multi"
+    if role in SINGLE_LINE_ROLES:
+        return "single"
+    return "other"
+
+
+def field_key(role: str, name: str) -> str:
+    """Khoá nhận diện một ô. Vùng soạn thảo bỏ tên vì tên thường là tiêu đề thư, hay đổi."""
+    return role if role in MULTI_LINE_ROLES else f"{role}:{name}"
+
+
 HOTKEY_NAMES = ("cycle", "english", "vietnamese", "chinese", "toggle_vi_en",
                 "toggle_traditional", "settings")
 MAX_WINDOWS = 500  # số cửa sổ tối đa được ghi nhớ trong phiên
@@ -58,7 +75,8 @@ class Controller:
                  on_mode: Callable[[str, bool, str], None] = lambda m, t, src: None,
                  user_freq_path: str | None = None,
                  app_modes: dict[str, str] | None = None,
-                 on_memory_changed: Callable[[], None] = lambda: None) -> None:
+                 on_memory_changed: Callable[[], None] = lambda: None,
+                 field_modes: dict[str, dict[str, str]] | None = None) -> None:
         self.cfg = cfg
         self.sender = sender
         self.on_candidates = on_candidates
@@ -71,6 +89,11 @@ class Controller:
             k.lower(): v for k, v in (app_modes or {}).items() if v in MODES}
         self.window_modes: OrderedDict[int, str] = OrderedDict()
         self.focus: tuple[int, str] | None = None  # (mã cửa sổ, tên ứng dụng)
+        # Ghi nhớ theo từng ô nhập liệu: {ứng dụng: {khoá ô: chế độ}}
+        self.field_modes: dict[str, dict[str, str]] = {
+            a.lower(): {k: v for k, v in m.items() if v in MODES}
+            for a, m in (field_modes or {}).items() if isinstance(m, dict)}
+        self.field: str | None = None  # khoá của ô đang nhập (chỉ ở ứng dụng theo dõi ô)
         self.on_open_settings: Callable[[], None] = lambda: None
         # theo dõi phím bổ trợ cho phím tắt kiểu Ctrl+Shift (nhấn rồi thả)
         self._mods_down: set[str] = set()
@@ -98,6 +121,9 @@ class Controller:
             self.memory_scope = scope if scope in MEMORY_SCOPES else "app"
             self.app_rules = {k.lower(): v for k, v in (self.cfg.get("app_rules") or {}).items()
                               if v in MODES}
+            self.field_apps = {
+                k.lower(): {kind: v.get(kind, "") for kind in ("single", "multi")}
+                for k, v in (self.cfg.get("field_apps") or {}).items() if isinstance(v, dict)}
             if self.zh:
                 self.zh.page_size = max(1, min(9, int(self.cfg.get("zh_page_size", 7))))
                 self.zh.set_traditional(bool(self.cfg.get("zh_traditional")))
@@ -136,9 +162,18 @@ class Controller:
 
     # -------------------------------------------------- ghi nhớ theo ứng dụng / cửa sổ
     def _remember(self, mode: str) -> None:
-        if not self.focus or self.memory_scope == "off":
+        if not self.focus:
             return
         hwnd, app = self.focus
+        if self.field and app in self.field_apps:
+            # đang ở một ô của ứng dụng theo dõi ô nhập: nhớ cho riêng ô này
+            mem = self.field_modes.setdefault(app, {})
+            if mem.get(self.field) != mode:
+                mem[self.field] = mode
+                self.on_memory_changed()
+            return
+        if self.memory_scope == "off":
+            return
         if app in self.app_rules:
             return  # ứng dụng có quy tắc cố định thì không ghi nhớ
         changed = self.app_modes.get(app) != mode
@@ -170,7 +205,43 @@ class Controller:
                 return
             self.reset()
             self.focus = (hwnd, app)
+            self.field = None
             target = self.mode_for(hwnd, app)
+        if target and target != self.mode:
+            self.set_mode(target, source="focus")
+
+    # -------------------------------------------------- ghi nhớ theo ô nhập liệu
+    def is_field_app(self, app: str) -> bool:
+        return app.lower() in self.field_apps
+
+    def mode_for_field(self, app: str, role: str, name: str) -> str | None:
+        app = app.lower()
+        rule = self.field_apps.get(app)
+        if rule is None:
+            return None
+        learned = self.field_modes.get(app, {}).get(field_key(role, name))
+        if learned:
+            return learned
+        kind = field_kind(role)
+        target = rule.get(kind) if kind != "other" else None
+        return target if target in MODES else None
+
+    def on_field(self, hwnd: int, app: str, role: str, name: str) -> None:
+        """Gọi khi con trỏ nhập chuyển sang một ô khác trong ứng dụng theo dõi ô nhập."""
+        app = app.lower()
+        if app not in self.field_apps:
+            return
+        key = field_key(role, name)
+        with self.lock:
+            if not self.focus or self.focus[0] != hwnd:
+                self.focus = (hwnd, app)
+            kind = field_kind(role)
+            new_field = key if kind != "other" or key in self.field_modes.get(app, {}) else None
+            if new_field == self.field:
+                return
+            self.reset()
+            self.field = new_field
+            target = self.mode_for_field(app, role, name) if new_field else None
         if target and target != self.mode:
             self.set_mode(target, source="focus")
 
@@ -178,6 +249,7 @@ class Controller:
         with self.lock:
             self.app_modes.clear()
             self.window_modes.clear()
+            self.field_modes.clear()
         self.on_memory_changed()
 
     def reset(self) -> None:

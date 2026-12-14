@@ -32,11 +32,14 @@ class App:
             user_freq_path=os.path.join(config.app_dir(), "user_freq.json"),
             app_modes=config.load_memory(),
             on_memory_changed=lambda: self.ui.post(self._save_memory),
+            field_modes=config.load_field_memory(),
         )
         self.controller.on_open_settings = lambda: self.post(self.open_settings)
         self.hook = win32.InputHook(self.controller.handle_key, self.controller.reset,
                                     on_focus=self.controller.on_focus,
-                                    on_key_up=self.controller.handle_key_up)
+                                    on_key_up=self.controller.handle_key_up,
+                                    on_field=self.controller.on_field,
+                                    field_filter=self.controller.is_field_app)
         self.tray = Tray(self)
         self._settings = None
 
@@ -69,7 +72,9 @@ class App:
     def _save_memory(self) -> None:
         with self.controller.lock:
             modes = dict(self.controller.app_modes)
+            fields = {a: dict(m) for a, m in self.controller.field_modes.items() if m}
         config.save_memory(modes)
+        config.save_field_memory(fields)
 
     def _on_mode(self, mode: str, traditional: bool, source: str = "user") -> None:
         # Gọi từ luồng hook: đẩy việc chậm sang luồng giao diện để bàn phím không bị trễ
@@ -100,13 +105,17 @@ class App:
             return
         self._settings = SettingsWindow(self.ui.root, self)
 
-    def apply_settings(self, cfg: dict, app_modes: dict[str, str], autostart: bool) -> None:
+    def apply_settings(self, cfg: dict, app_modes: dict[str, str], autostart: bool,
+                       field_modes: dict[str, dict[str, str]] | None = None) -> None:
         with self.controller.lock:
             cfg["last_mode"] = self.cfg.get("last_mode", cfg.get("last_mode"))
             self.cfg.clear()
             self.cfg.update(cfg)
             self.controller.app_modes.clear()
             self.controller.app_modes.update(app_modes)
+            if field_modes is not None:
+                self.controller.field_modes.clear()
+                self.controller.field_modes.update(field_modes)
             self.controller.apply_config()
         if self.controller.zh:
             self.controller.set_traditional(bool(cfg.get("zh_traditional")))

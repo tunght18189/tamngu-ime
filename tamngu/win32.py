@@ -83,6 +83,7 @@ WINEVENTPROC = ctypes.WINFUNCTYPE(None, wintypes.HANDLE, wintypes.DWORD, wintype
 WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
 EVENT_SYSTEM_FOREGROUND = 0x0003
+EVENT_OBJECT_FOCUS = 0x8005
 WINEVENT_OUTOFCONTEXT = 0x0000
 WINEVENT_SKIPOWNPROCESS = 0x0002
 GA_ROOT = 2
@@ -259,11 +260,18 @@ class InputHook:
 
     def __init__(self, on_key: Callable[[KeyEvent], bool], on_click: Callable[[], None],
                  on_focus: Callable[[int, str], None] | None = None,
-                 on_key_up: Callable[[int], None] | None = None) -> None:
+                 on_key_up: Callable[[int], None] | None = None,
+                 on_field: Callable[[int, str, str, str], None] | None = None,
+                 field_filter: Callable[[str], bool] | None = None) -> None:
         self.on_key = on_key
         self.on_click = on_click
         self.on_focus = on_focus
         self.on_key_up = on_key_up
+        # Theo dõi từng ô nhập liệu (chỉ với ứng dụng mà field_filter(app) trả về True)
+        self.on_field = on_field
+        self.field_filter = field_filter or (lambda app: False)
+        self._fields = None
+        self._app_cache: dict[int, str] = {}
         self._thread: threading.Thread | None = None
         self._tid = 0
         self._ready = threading.Event()
@@ -273,6 +281,7 @@ class InputHook:
         self._kb_proc = HOOKPROC(self._keyboard)
         self._ms_proc = HOOKPROC(self._mouse)
         self._fg_proc = WINEVENTPROC(self._foreground)
+        self._focus_proc = WINEVENTPROC(self._object_focus)
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, name="input-hook", daemon=True)
@@ -295,6 +304,15 @@ class InputHook:
             fg = user32.SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None,
                                         self._fg_proc, 0, 0,
                                         WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)
+        of = None
+        if self.on_field:
+            from .a11y import FieldWatcher
+
+            self._fields = FieldWatcher(self.on_field)
+            of = user32.SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, None,
+                                        self._focus_proc, 0, 0,
+                                        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)
+        if self.on_focus or self.on_field:
             self._foreground(None, EVENT_SYSTEM_FOREGROUND, user32.GetForegroundWindow(), 0, 0, 0, 0)
         self._ready.set()
         msg = wintypes.MSG()
@@ -307,6 +325,34 @@ class InputHook:
             user32.UnhookWindowsHookEx(ms)
         if fg:
             user32.UnhookWinEvent(fg)
+        if of:
+            user32.UnhookWinEvent(of)
+        if self._fields:
+            self._fields.stop()
+
+    def _app_of(self, hwnd: int) -> str:
+        pid = window_pid(hwnd)
+        name = self._app_cache.get(pid)
+        if name is None:
+            name = window_app(hwnd)
+            if len(self._app_cache) > 500:
+                self._app_cache.clear()
+            self._app_cache[pid] = name
+        return name
+
+    def _object_focus(self, _hook, _event, hwnd, id_object, id_child, _thread, _time) -> None:
+        """Con trỏ nhập chuyển sang ô khác. Chỉ ghi nhận rồi để luồng a11y xử lý."""
+        if not hwnd or not self._fields:
+            return
+        try:
+            root = user32.GetAncestor(hwnd, GA_ROOT) or hwnd
+            if window_pid(root) == _OWN_PID:
+                return
+            app = self._app_of(root)
+            if app and self.field_filter(app):
+                self._fields.focus_event(int(hwnd), id_object, id_child, int(root), app)
+        except Exception:
+            log.exception("Lỗi khi xử lý đổi ô nhập liệu")
 
     def _foreground(self, _hook, _event, hwnd, id_object, _child, _thread, _time) -> None:
         if not hwnd or id_object != 0 or not self.on_focus:
@@ -320,6 +366,8 @@ class InputHook:
             app = window_app(root)
             if app:
                 self.on_focus(int(root), app)
+                if self._fields and self.field_filter(app):
+                    self._fields.wake_window(int(root))
         except Exception:
             log.exception("Lỗi khi xử lý chuyển cửa sổ")
 

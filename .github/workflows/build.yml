@@ -28,6 +28,21 @@ jobs:
       - run: pip install pytest
       - run: pytest -q
 
+  # Thử với Thunderbird thật: cài Thunderbird, mở cửa sổ soạn thư, kiểm tra nhận diện ô nhập
+  thunderbird:
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Cài Thunderbird
+        run: choco install thunderbird -y --no-progress
+      - run: pip install pytest
+      - name: Kiểm tra cửa sổ soạn thư
+        run: pytest -s -rs tests/test_thunderbird.py
+
   windows:
     runs-on: windows-latest
     steps:
