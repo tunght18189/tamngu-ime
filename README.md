@@ -12,8 +12,7 @@ Bộ gõ 3 ngôn ngữ cho Windows, viết bằng Python, dùng cá nhân:
 
 ### Cách 1: tải file .exe (không cần cài Python)
 
-1. Vào tab **Actions** của repo → chọn lần chạy mới nhất của *Test & Build* → tải **TamNgu-windows** (file zip chứa `TamNgu.exe`).
-   Hoặc nếu bạn đã tạo bản phát hành (xem phía dưới) thì tải ở mục **Releases**.
+1. Vào [Releases](https://github.com/tunght18189/tamngu-ime/releases/latest) → tải **TamNgu.exe** ở mục *Assets*.
 2. Chạy `TamNgu.exe`. Biểu tượng bộ gõ xuất hiện ở khay hệ thống (góc phải taskbar, có thể nằm trong mũi tên `^`).
 3. Windows SmartScreen có thể cảnh báo vì file chưa ký số: bấm **More info → Run anyway**.
 
