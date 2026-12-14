@@ -33,9 +33,12 @@ class App:
             app_modes=config.load_memory(),
             on_memory_changed=lambda: self.ui.post(self._save_memory),
         )
+        self.controller.on_open_settings = lambda: self.post(self.open_settings)
         self.hook = win32.InputHook(self.controller.handle_key, self.controller.reset,
-                                    on_focus=self.controller.on_focus)
+                                    on_focus=self.controller.on_focus,
+                                    on_key_up=self.controller.handle_key_up)
         self.tray = Tray(self)
+        self._settings = None
 
     # -------------------------------------------------- vòng đời
     def run(self) -> None:
@@ -43,6 +46,8 @@ class App:
         self.hook.start()
         self.tray.start()
         log.info("Đã khởi động, chế độ %s", self.controller.mode)
+        if self.cfg.get("show_settings_on_start"):
+            self.post(self.open_settings)
         self.ui.run()
         # sau khi giao diện đóng
         self.hook.stop()
@@ -81,6 +86,39 @@ class App:
                 self.ui.toast.flash(mode, traditional)
 
         self.ui.post(work)
+
+    # -------------------------------------------------- bảng điều khiển
+    def post(self, fn) -> None:
+        """Chạy `fn` trên luồng giao diện."""
+        self.ui.post(fn)
+
+    def open_settings(self) -> None:
+        from .settings import SettingsWindow
+
+        if self._settings is not None and self._settings.alive:
+            self._settings.show()
+            return
+        self._settings = SettingsWindow(self.ui.root, self)
+
+    def apply_settings(self, cfg: dict, app_modes: dict[str, str], autostart: bool) -> None:
+        with self.controller.lock:
+            cfg["last_mode"] = self.cfg.get("last_mode", cfg.get("last_mode"))
+            self.cfg.clear()
+            self.cfg.update(cfg)
+            self.controller.app_modes.clear()
+            self.controller.app_modes.update(app_modes)
+            self.controller.apply_config()
+        if self.controller.zh:
+            self.controller.set_traditional(bool(cfg.get("zh_traditional")))
+        self.ui.cands.set_font(int(cfg.get("zh_font_size", 14)))
+        self.save_config()
+        self._save_memory()
+        try:
+            if autostart != self.autostart_enabled():
+                self.set_autostart(autostart)
+        except OSError:
+            log.exception("Không đổi được tuỳ chọn khởi động cùng Windows")
+        self.tray.refresh()
 
     # -------------------------------------------------- cấu hình
     def save_config(self) -> None:

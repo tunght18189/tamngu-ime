@@ -66,6 +66,14 @@ class CandidateWindow(_Floating):
         self.pager.pack(fill="x")
         self._last_pos: tuple[int, int] | None = None
 
+    def set_font(self, size: int) -> None:
+        self.font = ("Microsoft YaHei UI", size)
+        self.small = ("Segoe UI", max(9, size - 4))
+        self.buf.configure(font=self.small)
+        self.pager.configure(font=self.small)
+        for lb in self.labels:
+            lb.configure(font=self.font)
+
     def update(self, state: dict | None) -> None:
         if not state:
             self.hide()

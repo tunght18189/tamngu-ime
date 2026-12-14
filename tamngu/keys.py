@@ -57,6 +57,7 @@ class KeyEvent:
     alt: bool = False
     win: bool = False
     caps: bool = False
+    own_window: bool = False  # đang gõ trong cửa sổ của chính bộ gõ (bảng điều khiển)
 
     @property
     def is_letter(self) -> bool:
@@ -82,17 +83,74 @@ class KeyEvent:
         return not (self.ctrl or self.alt or self.win)
 
 
+MOD_ORDER = ("ctrl", "shift", "alt", "win")
+
+
+def modifier_name(vk: int) -> str | None:
+    if vk in CTRL_KEYS:
+        return "ctrl"
+    if vk in SHIFT_KEYS:
+        return "shift"
+    if vk in ALT_KEYS:
+        return "alt"
+    if vk in WIN_KEYS:
+        return "win"
+    return None
+
+
 @dataclass(frozen=True)
 class Hotkey:
-    vk: int
+    """Phím tắt. vk = None nghĩa là chỉ gồm phím bổ trợ (vd Ctrl+Shift kiểu Unikey):
+    kích hoạt khi nhấn rồi thả mà không bấm phím nào khác."""
+
+    vk: int | None
     shift: bool
     ctrl: bool
     alt: bool
     win: bool
 
+    @property
+    def mods(self) -> frozenset[str]:
+        return frozenset(m for m in MOD_ORDER if getattr(self, m))
+
     def matches(self, ev: KeyEvent) -> bool:
-        return (ev.vk == self.vk and ev.shift == self.shift and ev.ctrl == self.ctrl
-                and ev.alt == self.alt and ev.win == self.win)
+        return (self.vk is not None and ev.vk == self.vk and ev.shift == self.shift
+                and ev.ctrl == self.ctrl and ev.alt == self.alt and ev.win == self.win)
+
+    def matches_mods(self, mods: set[str] | frozenset[str]) -> bool:
+        return self.vk is None and self.mods == frozenset(mods)
+
+    def to_text(self) -> str:
+        parts = [m for m in MOD_ORDER if getattr(self, m)]
+        if self.vk is not None:
+            parts.append(vk_name(self.vk))
+        return "+".join(parts)
+
+    def pretty(self) -> str:
+        names = {"ctrl": "Ctrl", "shift": "Shift", "alt": "Alt", "win": "Win"}
+        parts = [names[m] for m in MOD_ORDER if getattr(self, m)]
+        if self.vk is not None:
+            n = vk_name(self.vk)
+            parts.append(n.upper() if len(n) <= 3 and n[:1] in "fF" and n[1:].isdigit()
+                         else n.capitalize() if len(n) > 1 else n.upper())
+        return " + ".join(parts)
+
+
+_VK_TO_NAME = {v: k for k, v in NAMED.items()}
+
+
+def vk_name(vk: int) -> str:
+    if 0x41 <= vk <= 0x5A or 0x30 <= vk <= 0x39:
+        return chr(vk).lower()
+    return _VK_TO_NAME.get(vk, f"vk{vk:02x}")
+
+
+def hotkey_from_event(ev: KeyEvent) -> Hotkey:
+    return Hotkey(ev.vk, ev.shift, ev.ctrl, ev.alt, ev.win)
+
+
+def hotkey_from_mods(mods: set[str] | frozenset[str]) -> Hotkey:
+    return Hotkey(None, "shift" in mods, "ctrl" in mods, "alt" in mods, "win" in mods)
 
 
 def parse_hotkey(text: str) -> Hotkey | None:
@@ -101,13 +159,22 @@ def parse_hotkey(text: str) -> Hotkey | None:
     parts = [p.strip().lower() for p in text.replace(" ", "").split("+") if p.strip()]
     if not parts:
         return None
+    alias = {"control": "ctrl"}
+    parts = [alias.get(p, p) for p in parts]
+    if all(p in MOD_ORDER for p in parts):
+        mods = set(parts)
+        return hotkey_from_mods(mods) if len(mods) >= 2 else None
     mods = set(parts[:-1])
     key = parts[-1]
     if len(key) == 1 and key.isalnum():
         vk = ord(key.upper())
     elif key in NAMED:
         vk = NAMED[key]
+    elif key.startswith("vk") and len(key) > 2:
+        try:
+            vk = int(key[2:], 16)
+        except ValueError:
+            return None
     else:
         return None
-    return Hotkey(vk, "shift" in mods, "ctrl" in mods or "control" in mods,
-                  "alt" in mods, "win" in mods)
+    return Hotkey(vk, "shift" in mods, "ctrl" in mods, "alt" in mods, "win" in mods)

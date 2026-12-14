@@ -56,6 +56,8 @@ class Tray:
 
         menu = pystray.Menu(
             pystray.MenuItem("Đổi chế độ", lambda: ctl.cycle_mode(), default=True, visible=False),
+            pystray.MenuItem("Bảng điều khiển…", lambda: app.post(app.open_settings)),
+            pystray.Menu.SEPARATOR,
             mode_item("English", "en"),
             mode_item("Tiếng Việt (Telex)", "vi"),
             mode_item("中文 Pinyin", "zh"),
@@ -76,7 +78,7 @@ class Tray:
                              checked=lambda _: cfg.get("tone_style") == "new"),
             pystray.MenuItem("Khởi động cùng Windows", self._toggle_autostart,
                              checked=lambda _: app.autostart_enabled()),
-            pystray.MenuItem("Mở file cấu hình", lambda: app.open_config()),
+            pystray.MenuItem("Mở file cấu hình (nâng cao)", lambda: app.open_config()),
             pystray.MenuItem("Tải lại cấu hình", lambda: app.reload_config()),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Thoát", lambda: app.quit()),

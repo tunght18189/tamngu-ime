@@ -16,6 +16,8 @@ DEFAULTS: dict = {
     "tone_style": "old",
     # Gõ "w" đứng riêng thành "ư"
     "w_as_u": True,
+    # Tự khôi phục từ không phải tiếng Việt (class, windows...) về đúng phím đã gõ
+    "vi_auto_restore": True,
     # Tiếng Trung: dùng chữ phồn thể
     "zh_traditional": False,
     # Tiếng Trung: đổi dấu câu sang dạng Trung Quốc (，。？！)
@@ -26,6 +28,8 @@ DEFAULTS: dict = {
     "zh_font_size": 14,
     # Hiện thông báo nhỏ khi đổi chế độ
     "show_osd": True,
+    # Mở bảng điều khiển mỗi khi khởi động bộ gõ
+    "show_settings_on_start": False,
     # Ghi nhớ ngôn ngữ dùng lần gần nhất:
     #   "app"    = theo từng ứng dụng (vd: Zalo luôn tiếng Việt, VS Code luôn English)
     #   "window" = theo từng cửa sổ (cửa sổ mới lấy theo ứng dụng của nó)
@@ -35,7 +39,8 @@ DEFAULTS: dict = {
     "osd_on_focus": True,
     # Ứng dụng luôn dùng một chế độ cố định, vd: {"valorant.exe": "en", "wechat.exe": "zh"}
     "app_rules": {},
-    # Phím tắt: tổ hợp ctrl / shift / alt / win + một phím
+    # Phím tắt: tổ hợp ctrl / shift / alt / win + một phím, vd "ctrl+shift+space".
+    # Có thể chỉ dùng phím bổ trợ (ít nhất 2), vd "ctrl+shift" kiểu Unikey: nhấn rồi thả.
     # Tên phím: a-z, 0-9, space, f1-f12, `, tab, ...  Để "" nếu không dùng.
     "hotkeys": {
         "cycle": "ctrl+shift+space",  # xoay vòng EN -> VI -> ZH
@@ -44,6 +49,7 @@ DEFAULTS: dict = {
         "chinese": "",
         "toggle_vi_en": "alt+z",  # bật/tắt nhanh tiếng Việt
         "toggle_traditional": "ctrl+shift+f",  # giản thể <-> phồn thể
+        "settings": "",  # mở bảng điều khiển
     },
 }
 

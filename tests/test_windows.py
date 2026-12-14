@@ -142,3 +142,65 @@ def test_focus_switch_between_windows():
     if not seen:
         pytest.skip("Máy CI không có sự kiện đổi cửa sổ")
     assert "notepad.exe" in seen
+
+
+def test_settings_window(tmp_path, monkeypatch):
+    """Mở bảng điều khiển, ghi một phím tắt, áp dụng."""
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    from tamngu import config
+    from tamngu import keys as K
+    from tamngu.controller import Controller
+    from tamngu.keys import KeyEvent
+    from tamngu.settings import SettingsWindow
+
+    class Fake:
+        def replace(self, *a):
+            pass
+
+        def suppress_menu(self):
+            pass
+
+        def caret_pos(self):
+            return None
+
+    root = _new_tk()
+    root.withdraw()
+
+    class Host:
+        cfg = copy.deepcopy(config.DEFAULTS)
+        controller = Controller(cfg, Fake(), app_modes={"zalo.exe": "vi"})
+        applied = None
+
+        def post(self, fn):
+            root.after(0, fn)
+
+        def autostart_enabled(self):
+            return False
+
+        def apply_settings(self, cfg, modes, autostart):
+            Host.applied = (cfg, modes, autostart)
+
+    host = Host()
+    try:
+        w = SettingsWindow(root, host)
+        for i in range(5):
+            w.notebook.select(i)
+            root.update()
+        w._start_capture("cycle")
+        host.controller.handle_key(KeyEvent(K.VK_LCONTROL))
+        host.controller.handle_key(KeyEvent(K.VK_LSHIFT))
+        host.controller.handle_key_up(K.VK_LSHIFT)
+        host.controller.handle_key_up(K.VK_LCONTROL)
+        root.update()
+        root.update()
+        w.rule_app.set("Steam")
+        w._add_rule()
+        assert w.apply()
+        cfg, modes, _ = Host.applied
+        assert cfg["hotkeys"]["cycle"] == "ctrl+shift"
+        assert cfg["app_rules"] == {"steam.exe": "en"}
+        assert modes == {"zalo.exe": "vi"}
+        w.close()
+    finally:
+        root.destroy()

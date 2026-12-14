@@ -133,6 +133,7 @@ class TelexEngine:
     def __init__(self, modern_tone: bool = False, w_as_u: bool = True) -> None:
         self.modern_tone = modern_tone  # True: hoà, thuý  |  False: hòa, thúy
         self.w_as_u = w_as_u  # gõ "w" đứng riêng thành "ư"
+        self.auto_restore = True  # trả lại phím gốc khi không phải âm tiết tiếng Việt
         self.raw: list[str] = []
         self.output = ""
 
@@ -173,6 +174,8 @@ class TelexEngine:
             if st.literal and not was_literal:
                 valid_before_literal = is_valid_syllable(before)
         out = self._compose(st)
+        if not self.auto_restore:
+            return out
         if st.literal:
             # Hoàn tác (vd "ass" -> "as") chỉ có nghĩa nếu trước đó là tiếng Việt
             return out if valid_before_literal else "".join(keys)

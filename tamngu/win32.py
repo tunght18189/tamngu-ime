@@ -258,10 +258,12 @@ class InputHook:
     """Keyboard + mouse hook cấp thấp, chạy trong một luồng riêng."""
 
     def __init__(self, on_key: Callable[[KeyEvent], bool], on_click: Callable[[], None],
-                 on_focus: Callable[[int, str], None] | None = None) -> None:
+                 on_focus: Callable[[int, str], None] | None = None,
+                 on_key_up: Callable[[int], None] | None = None) -> None:
         self.on_key = on_key
         self.on_click = on_click
         self.on_focus = on_focus
+        self.on_key_up = on_key_up
         self._thread: threading.Thread | None = None
         self._tid = 0
         self._ready = threading.Event()
@@ -340,6 +342,7 @@ class InputHook:
                         alt=self._has(K.ALT_KEYS),
                         win=self._has(K.WIN_KEYS),
                         caps=bool(user32.GetKeyState(K.VK_CAPITAL) & 1),
+                        own_window=window_pid(user32.GetForegroundWindow()) == _OWN_PID,
                     )
                     try:
                         block = self.on_key(ev)
@@ -349,9 +352,15 @@ class InputHook:
                     if block:
                         self._blocked.add(vk)
                         return 1
-                elif vk in self._blocked:
-                    self._blocked.discard(vk)
-                    return 1
+                else:
+                    if self.on_key_up:
+                        try:
+                            self.on_key_up(vk)
+                        except Exception:
+                            log.exception("Lỗi khi xử lý thả phím")
+                    if vk in self._blocked:
+                        self._blocked.discard(vk)
+                        return 1
         return user32.CallNextHookEx(None, code, wparam, lparam)
 
     def _mouse(self, code: int, wparam: int, lparam: int) -> int:

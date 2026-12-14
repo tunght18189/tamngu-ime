@@ -242,3 +242,90 @@ def test_config_keeps_app_rules(tmp_path, monkeypatch):
     assert config.load()["app_rules"] == {"valorant.exe": "en"}
     config.save_memory({"zalo.exe": "vi"})
     assert config.load_memory() == {"zalo.exe": "vi"}
+
+
+# ------------------------------------------------ phím tắt kiểu Unikey & ghi phím
+
+def tap_mods(ctl, *vks, between=None):
+    for vk in vks:
+        ctl.handle_key(KeyEvent(vk))
+    if between is not None:
+        ctl.handle_key(between)
+    for vk in reversed(vks):
+        ctl.handle_key_up(vk)
+
+
+def test_ctrl_shift_toggle():
+    ctl, app = make("vi", hotkeys={**config.DEFAULTS["hotkeys"], "toggle_vi_en": "ctrl+shift"})
+    tap_mods(ctl, K.VK_LCONTROL, K.VK_LSHIFT)
+    assert ctl.mode == "en"
+    tap_mods(ctl, K.VK_RSHIFT, K.VK_RCONTROL)  # thứ tự nào cũng được
+    assert ctl.mode == "vi"
+
+
+def test_ctrl_shift_not_fired_with_other_key():
+    ctl, app = make("vi", hotkeys={**config.DEFAULTS["hotkeys"], "toggle_vi_en": "ctrl+shift"})
+    # Ctrl+Shift+T (mở lại tab) không được đổi chế độ
+    tap_mods(ctl, K.VK_LCONTROL, K.VK_LSHIFT, between=KeyEvent(ord("T"), ctrl=True, shift=True))
+    assert ctl.mode == "vi"
+    # Ctrl+Shift+Space vẫn là phím xoay vòng
+    tap_mods(ctl, K.VK_LCONTROL, K.VK_LSHIFT, between=KeyEvent(K.VK_SPACE, ctrl=True, shift=True))
+    assert ctl.mode == "zh"
+
+
+def test_single_modifier_does_nothing():
+    ctl, app = make("vi", hotkeys={**config.DEFAULTS["hotkeys"], "toggle_vi_en": "ctrl+shift"})
+    tap_mods(ctl, K.VK_LCONTROL)
+    tap_mods(ctl, K.VK_LSHIFT)
+    assert ctl.mode == "vi"
+
+
+def test_capture_hotkey():
+    ctl, app = make("vi")
+    got = []
+    ctl.begin_capture(got.append)
+    # phím tắt đang có (Alt+Z) bị bắt để ghi, không đổi chế độ
+    assert ctl.handle_key(KeyEvent(ord("Z"), alt=True))
+    assert got == ["alt+z"] and ctl.mode == "vi"
+    ctl.begin_capture(got.append)
+    tap_mods(ctl, K.VK_LCONTROL, K.VK_LSHIFT)
+    assert got[-1] == "ctrl+shift" and ctl.mode == "vi"
+    ctl.begin_capture(got.append)
+    ctl.handle_key(KeyEvent(K.VK_ESCAPE))
+    assert got[-1] is None
+    ctl.begin_capture(got.append)
+    ctl.handle_key(KeyEvent(K.VK_BACK))
+    assert got[-1] == ""
+    ctl.begin_capture(got.append)
+    ctl.handle_key(KeyEvent(0x7B, ctrl=True, shift=True))
+    assert got[-1] == "ctrl+shift+f12"
+
+
+def test_own_window_not_transformed():
+    ctl, app = make("vi")
+    assert not ctl.handle_key(KeyEvent(ord("A"), own_window=True))
+    assert not ctl.handle_key(KeyEvent(ord("A"), own_window=True))
+    assert not ctl.vi.active
+
+
+def test_settings_hotkey():
+    ctl, app = make("vi", hotkeys={**config.DEFAULTS["hotkeys"], "settings": "ctrl+shift+f12"})
+    opened = []
+    ctl.on_open_settings = lambda: opened.append(1)
+    assert ctl.handle_key(KeyEvent(0x7B, ctrl=True, shift=True))
+    assert opened == [1]
+
+
+def test_auto_restore_off():
+    ctl, app = make("vi", vi_auto_restore=False)
+    type_text(ctl, app, "class")
+    assert app.text != "class"
+
+
+def test_hotkey_text_roundtrip():
+    from tamngu.keys import parse_hotkey
+
+    for t in ["ctrl+shift", "alt+z", "ctrl+shift+space", "ctrl+alt+f5", "win+`", "shift+alt"]:
+        assert parse_hotkey(t).to_text() == t
+    assert parse_hotkey("ctrl") is None
+    assert parse_hotkey("Control + Shift").pretty() == "Ctrl + Shift"

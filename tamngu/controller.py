@@ -13,7 +13,7 @@ from collections import OrderedDict
 from typing import Callable, Protocol
 
 from . import keys as K
-from .keys import KeyEvent, parse_hotkey
+from .keys import KeyEvent, hotkey_from_event, hotkey_from_mods, modifier_name, parse_hotkey
 from .pinyin import PinyinComposer, PinyinDict, UserFreq
 from .telex import TelexEngine
 
@@ -21,6 +21,8 @@ log = logging.getLogger(__name__)
 
 MODES = ("en", "vi", "zh")
 MEMORY_SCOPES = ("off", "app", "window")
+HOTKEY_NAMES = ("cycle", "english", "vietnamese", "chinese", "toggle_vi_en",
+                "toggle_traditional", "settings")
 MAX_WINDOWS = 500  # số cửa sổ tối đa được ghi nhớ trong phiên
 MODE_NAMES = {"en": "English", "vi": "Tiếng Việt", "zh": "中文 Pinyin"}
 
@@ -69,6 +71,12 @@ class Controller:
             k.lower(): v for k, v in (app_modes or {}).items() if v in MODES}
         self.window_modes: OrderedDict[int, str] = OrderedDict()
         self.focus: tuple[int, str] | None = None  # (mã cửa sổ, tên ứng dụng)
+        self.on_open_settings: Callable[[], None] = lambda: None
+        # theo dõi phím bổ trợ cho phím tắt kiểu Ctrl+Shift (nhấn rồi thả)
+        self._mods_down: set[str] = set()
+        self._mods_peak: set[str] = set()
+        self._dirty = True
+        self._capture: Callable[[str | None], None] | None = None
         self.vi = TelexEngine()
         self.zh: PinyinComposer | None = None
         self._user_freq_path = user_freq_path
@@ -83,10 +91,9 @@ class Controller:
         with self.lock:
             self.vi.modern_tone = self.cfg.get("tone_style") == "new"
             self.vi.w_as_u = bool(self.cfg.get("w_as_u", True))
+            self.vi.auto_restore = bool(self.cfg.get("vi_auto_restore", True))
             hk = self.cfg.get("hotkeys", {})
-            self.hotkeys = {name: parse_hotkey(hk.get(name, "")) for name in
-                            ("cycle", "english", "vietnamese", "chinese",
-                             "toggle_vi_en", "toggle_traditional")}
+            self.hotkeys = {name: parse_hotkey(hk.get(name, "")) for name in HOTKEY_NAMES}
             scope = self.cfg.get("remember_per", "app")
             self.memory_scope = scope if scope in MEMORY_SCOPES else "app"
             self.app_rules = {k.lower(): v for k, v in (self.cfg.get("app_rules") or {}).items()
@@ -176,43 +183,107 @@ class Controller:
     def reset(self) -> None:
         """Bỏ trạng thái đang gõ (khi click chuột, đổi cửa sổ...)."""
         with self.lock:
+            self._dirty = True
             self.vi.reset()
             if self.zh and self.zh.active:
                 self.zh.clear()
                 self._update_candidates()
 
     # -------------------------------------------------- xử lý phím
-    def handle_key(self, ev: KeyEvent) -> bool:
-        """Trả về True nếu phím bị chặn (không gửi tới ứng dụng)."""
-        if ev.vk in K.MODIFIER_KEYS:
-            return False
+    # -------------------------------------------------- ghi phím tắt (bảng điều khiển)
+    def begin_capture(self, callback: Callable[[str | None], None]) -> None:
+        """Phím tắt tiếp theo người dùng bấm được gửi cho `callback` dưới dạng chữ
+        (vd "ctrl+shift+space"); "" nếu bấm Backspace (xoá), None nếu bấm Esc (huỷ)."""
         with self.lock:
+            self._capture = callback
+
+    def cancel_capture(self) -> None:
+        with self.lock:
+            self._capture = None
+
+    @property
+    def capturing(self) -> bool:
+        return self._capture is not None
+
+    # -------------------------------------------------- xử lý phím
+    def handle_key(self, ev: KeyEvent) -> bool:
+        """Phím được nhấn xuống. Trả về True nếu phím bị chặn (không gửi tới ứng dụng)."""
+        mod = modifier_name(ev.vk)
+        with self.lock:
+            if mod:
+                if not self._mods_down:
+                    self._mods_peak = set()
+                    self._dirty = False
+                self._mods_down.add(mod)
+                self._mods_peak.add(mod)
+                return False
+            if ev.vk == K.VK_CAPITAL:
+                return False
+            self._dirty = True
+            if self._capture:
+                cb, self._capture = self._capture, None
+                if ev.plain and not ev.shift and ev.vk == K.VK_ESCAPE:
+                    cb(None)
+                elif ev.plain and not ev.shift and ev.vk == K.VK_BACK:
+                    cb("")
+                else:
+                    cb(hotkey_from_event(ev).to_text())
+                return True
             if self._handle_hotkey(ev):
                 if ev.alt or ev.win:
                     self.sender.suppress_menu()
                 return True
+            if ev.own_window:
+                return False  # gõ trong bảng điều khiển: để nguyên
             if self.mode == "vi":
                 return self._key_vi(ev)
             if self.mode == "zh" and self.zh is not None:
                 return self._key_zh(ev)
             return False
 
-    def _handle_hotkey(self, ev: KeyEvent) -> bool:
-        h = self.hotkeys
-        actions = (
+    def handle_key_up(self, vk: int) -> None:
+        """Phím được thả ra: dùng cho phím tắt chỉ gồm phím bổ trợ (Ctrl+Shift)."""
+        mod = modifier_name(vk)
+        if not mod:
+            return
+        with self.lock:
+            self._mods_down.discard(mod)
+            if self._mods_down or self._dirty:
+                return
+            self._dirty = True
+            peak = frozenset(self._mods_peak)
+            if len(peak) < 2:
+                return
+            if self._capture:
+                cb, self._capture = self._capture, None
+                cb(hotkey_from_mods(peak).to_text())
+                return
+            for name, fn in self._actions():
+                h = self.hotkeys.get(name)
+                if h and h.matches_mods(peak):
+                    fn()
+                    return
+
+    def _actions(self) -> list[tuple[str, Callable[[], None]]]:
+        acts: list[tuple[str, Callable[[], None]]] = [
             ("cycle", self.cycle_mode),
             ("english", lambda: self.set_mode("en")),
             ("vietnamese", lambda: self.set_mode("vi")),
             ("chinese", lambda: self.set_mode("zh")),
             ("toggle_vi_en", lambda: self.set_mode("en" if self.mode == "vi" else "vi")),
-        )
-        for name, fn in actions:
-            if h.get(name) and h[name].matches(ev):
+            ("settings", lambda: self.on_open_settings()),
+        ]
+        if self.mode == "zh":
+            acts.append(("toggle_traditional",
+                         lambda: self.set_traditional(not self.cfg.get("zh_traditional"))))
+        return acts
+
+    def _handle_hotkey(self, ev: KeyEvent) -> bool:
+        for name, fn in self._actions():
+            h = self.hotkeys.get(name)
+            if h and h.matches(ev):
                 fn()
                 return True
-        if h.get("toggle_traditional") and h["toggle_traditional"].matches(ev) and self.mode == "zh":
-            self.set_traditional(not self.cfg.get("zh_traditional"))
-            return True
         return False
 
     # ---------------- tiếng Việt
