@@ -93,3 +93,39 @@ def test_end_to_end_vietnamese(tmp_path, monkeypatch):
     if text == "":
         pytest.skip("Cửa sổ test không nhận được focus trên máy CI")
     assert text == "Việt nam"
+
+
+def test_process_name_and_focus_hook():
+    import os
+
+    from tamngu import win32
+
+    assert win32.process_name(os.getpid()) in ("python.exe", "pythonw.exe")
+    seen = []
+    hook = win32.InputHook(lambda ev: False, lambda: None, on_focus=lambda h, a: seen.append(a))
+    hook.start()
+    hook.stop()
+    hook._thread.join(5)
+    assert not hook._thread.is_alive()
+
+
+def test_focus_switch_between_windows():
+    """Mở cửa sổ Notepad để kích hoạt sự kiện đổi cửa sổ thật."""
+    import subprocess
+
+    from tamngu import win32
+
+    seen = []
+    hook = win32.InputHook(lambda ev: False, lambda: None, on_focus=lambda h, a: seen.append(a))
+    hook.start()
+    proc = subprocess.Popen(["notepad.exe"])
+    try:
+        end = time.time() + 6
+        while time.time() < end and "notepad.exe" not in seen:
+            time.sleep(0.1)
+    finally:
+        proc.kill()
+        hook.stop()
+    if not seen:
+        pytest.skip("Máy CI không có sự kiện đổi cửa sổ")
+    assert "notepad.exe" in seen

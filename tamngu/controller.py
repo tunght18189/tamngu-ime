@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections import OrderedDict
 from typing import Callable, Protocol
 
 from . import keys as K
@@ -19,6 +20,8 @@ from .telex import TelexEngine
 log = logging.getLogger(__name__)
 
 MODES = ("en", "vi", "zh")
+MEMORY_SCOPES = ("off", "app", "window")
+MAX_WINDOWS = 500  # số cửa sổ tối đa được ghi nhớ trong phiên
 MODE_NAMES = {"en": "English", "vi": "Tiếng Việt", "zh": "中文 Pinyin"}
 
 # Dấu câu kiểu Trung Quốc: (vk, shift) -> ký tự
@@ -50,13 +53,22 @@ class Sender(Protocol):
 class Controller:
     def __init__(self, cfg: dict, sender: Sender,
                  on_candidates: Callable[[dict | None], None] = lambda s: None,
-                 on_mode: Callable[[str, bool], None] = lambda m, t: None,
-                 user_freq_path: str | None = None) -> None:
+                 on_mode: Callable[[str, bool, str], None] = lambda m, t, src: None,
+                 user_freq_path: str | None = None,
+                 app_modes: dict[str, str] | None = None,
+                 on_memory_changed: Callable[[], None] = lambda: None) -> None:
         self.cfg = cfg
         self.sender = sender
         self.on_candidates = on_candidates
         self.on_mode = on_mode
+        self.on_memory_changed = on_memory_changed
         self.lock = threading.RLock()
+        # Ghi nhớ ngôn ngữ: theo tên ứng dụng (lưu lại giữa các lần chạy)
+        # và theo từng cửa sổ (chỉ trong phiên hiện tại)
+        self.app_modes: dict[str, str] = {
+            k.lower(): v for k, v in (app_modes or {}).items() if v in MODES}
+        self.window_modes: OrderedDict[int, str] = OrderedDict()
+        self.focus: tuple[int, str] | None = None  # (mã cửa sổ, tên ứng dụng)
         self.vi = TelexEngine()
         self.zh: PinyinComposer | None = None
         self._user_freq_path = user_freq_path
@@ -75,6 +87,10 @@ class Controller:
             self.hotkeys = {name: parse_hotkey(hk.get(name, "")) for name in
                             ("cycle", "english", "vietnamese", "chinese",
                              "toggle_vi_en", "toggle_traditional")}
+            scope = self.cfg.get("remember_per", "app")
+            self.memory_scope = scope if scope in MEMORY_SCOPES else "app"
+            self.app_rules = {k.lower(): v for k, v in (self.cfg.get("app_rules") or {}).items()
+                              if v in MODES}
             if self.zh:
                 self.zh.page_size = max(1, min(9, int(self.cfg.get("zh_page_size", 7))))
                 self.zh.set_traditional(bool(self.cfg.get("zh_traditional")))
@@ -88,14 +104,17 @@ class Controller:
             )
 
     # -------------------------------------------------- chế độ
-    def set_mode(self, mode: str) -> None:
+    def set_mode(self, mode: str, source: str = "user") -> None:
+        """Đổi chế độ. source = "user" (người dùng chọn) hoặc "focus" (tự đổi khi chuyển cửa sổ)."""
         with self.lock:
             if mode not in MODES:
                 return
             self.reset()
             self.mode = mode
             self.cfg["last_mode"] = mode
-        self.on_mode(self.mode, bool(self.cfg.get("zh_traditional")))
+            if source == "user":
+                self._remember(mode)
+        self.on_mode(self.mode, bool(self.cfg.get("zh_traditional")), source)
 
     def cycle_mode(self) -> None:
         self.set_mode(MODES[(MODES.index(self.mode) + 1) % len(MODES)])
@@ -106,7 +125,53 @@ class Controller:
             if self.zh:
                 self.zh.set_traditional(bool(value))
             self._update_candidates()
-        self.on_mode(self.mode, bool(value))
+        self.on_mode(self.mode, bool(value), "user")
+
+    # -------------------------------------------------- ghi nhớ theo ứng dụng / cửa sổ
+    def _remember(self, mode: str) -> None:
+        if not self.focus or self.memory_scope == "off":
+            return
+        hwnd, app = self.focus
+        if app in self.app_rules:
+            return  # ứng dụng có quy tắc cố định thì không ghi nhớ
+        changed = self.app_modes.get(app) != mode
+        self.app_modes[app] = mode  # cửa sổ mới của ứng dụng này sẽ dùng chế độ này
+        if self.memory_scope == "window":
+            self.window_modes[hwnd] = mode
+            self.window_modes.move_to_end(hwnd)
+            while len(self.window_modes) > MAX_WINDOWS:
+                self.window_modes.popitem(last=False)
+        if changed:
+            self.on_memory_changed()
+
+    def mode_for(self, hwnd: int, app: str) -> str | None:
+        """Chế độ nên dùng cho cửa sổ/ứng dụng này, hoặc None nếu giữ nguyên."""
+        app = app.lower()
+        if app in self.app_rules:
+            return self.app_rules[app]
+        if self.memory_scope == "off":
+            return None
+        if self.memory_scope == "window" and hwnd in self.window_modes:
+            return self.window_modes[hwnd]
+        return self.app_modes.get(app)
+
+    def on_focus(self, hwnd: int, app: str) -> None:
+        """Gọi khi người dùng chuyển sang cửa sổ khác."""
+        app = app.lower()
+        with self.lock:
+            if self.focus and self.focus[0] == hwnd:
+                return
+            self.reset()
+            self.focus = (hwnd, app)
+            target = self.mode_for(hwnd, app)
+        if target and target != self.mode:
+            self.set_mode(target, source="focus")
+
+    def forget_all(self) -> None:
+        with self.lock:
+            self.app_modes.clear()
+            self.window_modes.clear()
+        self.on_memory_changed()
 
     def reset(self) -> None:
         """Bỏ trạng thái đang gõ (khi click chuột, đổi cửa sổ...)."""

@@ -137,3 +137,108 @@ def test_chinese_enter_commits_raw(dic):
     type_text(ctl, app, "abc")
     press(ctl, app, KeyEvent(K.VK_RETURN))
     assert app.text == "abc"
+
+
+# ------------------------------------------------ ghi nhớ theo ứng dụng / cửa sổ
+
+def make_mem(scope="app", start="vi", **over):
+    ctl, app = make(start, remember_per=scope, **over)
+    events = []
+    ctl.on_mode = lambda m, t, src: events.append((m, src))
+    saved = []
+    ctl.on_memory_changed = lambda: saved.append(dict(ctl.app_modes))
+    return ctl, app, events, saved
+
+
+def test_remember_per_app():
+    ctl, app, events, saved = make_mem("app")
+    ctl.on_focus(1, "Zalo.exe")
+    ctl.set_mode("vi")
+    ctl.on_focus(2, "Code.exe")
+    ctl.set_mode("en")
+    ctl.on_focus(3, "zalo.exe")  # cửa sổ khác của Zalo
+    assert ctl.mode == "vi"
+    ctl.on_focus(4, "code.exe")
+    assert ctl.mode == "en"
+    assert ("vi", "focus") in events and ("en", "focus") in events
+    assert saved[-1] == {"zalo.exe": "vi", "code.exe": "en"}
+
+
+def test_unknown_app_keeps_mode():
+    ctl, app, events, _ = make_mem("app")
+    ctl.on_focus(1, "a.exe")
+    ctl.set_mode("zh")
+    ctl.on_focus(2, "new.exe")
+    assert ctl.mode == "zh"
+
+
+def test_remember_per_window():
+    ctl, app, events, _ = make_mem("window")
+    ctl.on_focus(1, "chrome.exe")
+    ctl.set_mode("vi")
+    ctl.on_focus(2, "chrome.exe")  # cửa sổ Chrome thứ hai: lấy theo ứng dụng
+    assert ctl.mode == "vi"
+    ctl.set_mode("en")
+    ctl.on_focus(1, "chrome.exe")
+    assert ctl.mode == "vi"
+    ctl.on_focus(2, "chrome.exe")
+    assert ctl.mode == "en"
+    ctl.on_focus(3, "chrome.exe")  # cửa sổ mới: lấy lần gần nhất của Chrome
+    assert ctl.mode == "en"
+
+
+def test_memory_off():
+    ctl, app, events, _ = make_mem("off")
+    ctl.on_focus(1, "a.exe")
+    ctl.set_mode("en")
+    ctl.on_focus(2, "b.exe")
+    ctl.set_mode("vi")
+    ctl.on_focus(1, "a.exe")
+    assert ctl.mode == "vi"
+
+
+def test_app_rules_fixed():
+    ctl, app, events, _ = make_mem("app", app_rules={"Game.exe": "en"})
+    ctl.on_focus(1, "game.exe")
+    assert ctl.mode == "en"
+    ctl.set_mode("vi")  # đổi tạm trong game không bị ghi nhớ
+    ctl.on_focus(2, "x.exe")
+    ctl.on_focus(1, "game.exe")
+    assert ctl.mode == "en"
+    assert "game.exe" not in ctl.app_modes
+
+
+def test_focus_resets_typing():
+    ctl, app, events, _ = make_mem("app")
+    ctl.on_focus(1, "a.exe")
+    type_text(ctl, app, "vieet")
+    ctl.on_focus(2, "b.exe")
+    type_text(ctl, app, "j")
+    assert app.text == "viêtj"  # từ đang gõ dở không bị nối sang cửa sổ mới
+
+
+def test_loaded_memory():
+    cfg = copy.deepcopy(config.DEFAULTS)
+    cfg["last_mode"] = "vi"
+    ctl = Controller(cfg, FakeApp(), app_modes={"WeChat.exe": "zh", "bad.exe": "xx"})
+    assert ctl.app_modes == {"wechat.exe": "zh"}
+    ctl.on_focus(9, "wechat.exe")
+    assert ctl.mode == "zh"
+
+
+def test_forget_all():
+    ctl, app, events, saved = make_mem("window")
+    ctl.on_focus(1, "a.exe")
+    ctl.set_mode("en")
+    ctl.forget_all()
+    assert not ctl.app_modes and not ctl.window_modes and saved[-1] == {}
+
+
+def test_config_keeps_app_rules(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    cfg = config.load()
+    cfg["app_rules"] = {"valorant.exe": "en"}
+    config.save(cfg)
+    assert config.load()["app_rules"] == {"valorant.exe": "en"}
+    config.save_memory({"zalo.exe": "vi"})
+    assert config.load_memory() == {"zalo.exe": "vi"}

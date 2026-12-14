@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import os
 import threading
 from ctypes import wintypes
 from typing import Callable
@@ -12,6 +13,7 @@ from . import keys as K
 from .keys import KeyEvent
 
 log = logging.getLogger(__name__)
+_OWN_PID = os.getpid()
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -76,6 +78,23 @@ class GUITHREADINFO(ctypes.Structure):
 
 
 HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+WINEVENTPROC = ctypes.WINFUNCTYPE(None, wintypes.HANDLE, wintypes.DWORD, wintypes.HWND,
+                                  wintypes.LONG, wintypes.LONG, wintypes.DWORD, wintypes.DWORD)
+WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+EVENT_SYSTEM_FOREGROUND = 0x0003
+WINEVENT_OUTOFCONTEXT = 0x0000
+WINEVENT_SKIPOWNPROCESS = 0x0002
+GA_ROOT = 2
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+# Cửa sổ hệ thống thoáng qua (taskbar, Alt+Tab, Start...) – không tính là "chuyển ứng dụng"
+IGNORED_CLASSES = {
+    "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow",
+    "TopLevelWindowForOverflowXamlIsland", "Windows.UI.Core.CoreWindow",
+    "XamlExplorerHostIslandWindow", "MultitaskingViewFrame", "TaskSwitcherWnd",
+    "ForegroundStaging", "Progman", "WorkerW", "#32768", "tooltips_class32",
+}
 
 user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD]
 user32.SetWindowsHookExW.restype = wintypes.HHOOK
@@ -111,6 +130,19 @@ kernel32.GetModuleHandleW.restype = wintypes.HMODULE
 kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
 kernel32.CreateMutexW.restype = wintypes.HANDLE
 kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+user32.SetWinEventHook.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.HMODULE, WINEVENTPROC,
+                                   wintypes.DWORD, wintypes.DWORD, wintypes.DWORD]
+user32.SetWinEventHook.restype = wintypes.HANDLE
+user32.UnhookWinEvent.argtypes = [wintypes.HANDLE]
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetAncestor.restype = wintypes.HWND
+user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.EnumChildWindows.argtypes = [wintypes.HWND, WNDENUMPROC, wintypes.LPARAM]
+kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+kernel32.OpenProcess.restype = wintypes.HANDLE
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                ctypes.POINTER(wintypes.DWORD)]
 
 
 # ------------------------------------------------------------ gửi phím
@@ -170,14 +202,66 @@ class Sender:
         return None
 
 
+# ------------------------------------------------------------ cửa sổ đang dùng
+
+def process_name(pid: int) -> str:
+    """Tên file chạy của tiến trình, vd "zalo.exe" (chữ thường); "" nếu không đọc được."""
+    h = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not h:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(len(buf))
+        if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+            return buf.value.replace("/", "\\").rsplit("\\", 1)[-1].lower()
+        return ""
+    finally:
+        kernel32.CloseHandle(h)
+
+
+def class_name(hwnd: int) -> str:
+    buf = ctypes.create_unicode_buffer(256)
+    user32.GetClassNameW(hwnd, buf, len(buf))
+    return buf.value
+
+
+def window_pid(hwnd: int) -> int:
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return pid.value
+
+
+def window_app(hwnd: int) -> str:
+    """Tên ứng dụng sở hữu cửa sổ. Ứng dụng UWP (Store) nằm trong
+    ApplicationFrameHost.exe nên phải tìm tiến trình thật ở cửa sổ con."""
+    pid = window_pid(hwnd)
+    name = process_name(pid)
+    if name == "applicationframehost.exe":
+        found: list[int] = []
+
+        def cb(child: int, _lp: int) -> bool:
+            cpid = window_pid(child)
+            if cpid and cpid != pid:
+                found.append(cpid)
+                return False
+            return True
+
+        user32.EnumChildWindows(hwnd, WNDENUMPROC(cb), 0)
+        if found:
+            name = process_name(found[0]) or name
+    return name
+
+
 # ------------------------------------------------------------ hook
 
 class InputHook:
     """Keyboard + mouse hook cấp thấp, chạy trong một luồng riêng."""
 
-    def __init__(self, on_key: Callable[[KeyEvent], bool], on_click: Callable[[], None]) -> None:
+    def __init__(self, on_key: Callable[[KeyEvent], bool], on_click: Callable[[], None],
+                 on_focus: Callable[[int, str], None] | None = None) -> None:
         self.on_key = on_key
         self.on_click = on_click
+        self.on_focus = on_focus
         self._thread: threading.Thread | None = None
         self._tid = 0
         self._ready = threading.Event()
@@ -186,6 +270,7 @@ class InputHook:
         # giữ tham chiếu để callback không bị thu gom
         self._kb_proc = HOOKPROC(self._keyboard)
         self._ms_proc = HOOKPROC(self._mouse)
+        self._fg_proc = WINEVENTPROC(self._foreground)
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, name="input-hook", daemon=True)
@@ -203,6 +288,12 @@ class InputHook:
         ms = user32.SetWindowsHookExW(WH_MOUSE_LL, self._ms_proc, hmod, 0)
         if not kb:
             log.error("Không cài được keyboard hook (lỗi %d)", ctypes.get_last_error())
+        fg = None
+        if self.on_focus:
+            fg = user32.SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None,
+                                        self._fg_proc, 0, 0,
+                                        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)
+            self._foreground(None, EVENT_SYSTEM_FOREGROUND, user32.GetForegroundWindow(), 0, 0, 0, 0)
         self._ready.set()
         msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
@@ -212,6 +303,23 @@ class InputHook:
             user32.UnhookWindowsHookEx(kb)
         if ms:
             user32.UnhookWindowsHookEx(ms)
+        if fg:
+            user32.UnhookWinEvent(fg)
+
+    def _foreground(self, _hook, _event, hwnd, id_object, _child, _thread, _time) -> None:
+        if not hwnd or id_object != 0 or not self.on_focus:
+            return
+        try:
+            root = user32.GetAncestor(hwnd, GA_ROOT) or hwnd
+            if class_name(root) in IGNORED_CLASSES:
+                return
+            if window_pid(root) == _OWN_PID:
+                return
+            app = window_app(root)
+            if app:
+                self.on_focus(int(root), app)
+        except Exception:
+            log.exception("Lỗi khi xử lý chuyển cửa sổ")
 
     def _has(self, group: set[int]) -> bool:
         return bool(self._mods & group)

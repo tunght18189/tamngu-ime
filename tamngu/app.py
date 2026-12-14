@@ -30,8 +30,11 @@ class App:
             on_candidates=lambda st: self.ui.post(lambda: self.ui.cands.update(st)),
             on_mode=self._on_mode,
             user_freq_path=os.path.join(config.app_dir(), "user_freq.json"),
+            app_modes=config.load_memory(),
+            on_memory_changed=lambda: self.ui.post(self._save_memory),
         )
-        self.hook = win32.InputHook(self.controller.handle_key, self.controller.reset)
+        self.hook = win32.InputHook(self.controller.handle_key, self.controller.reset,
+                                    on_focus=self.controller.on_focus)
         self.tray = Tray(self)
 
     # -------------------------------------------------- vòng đời
@@ -45,6 +48,7 @@ class App:
         self.hook.stop()
         self.tray.stop()
         self.save_config()
+        self._save_memory()
 
     def quit(self) -> None:
         self.ui.quit()
@@ -57,7 +61,12 @@ class App:
         except Exception:
             log.exception("Không nạp được từ điển pinyin")
 
-    def _on_mode(self, mode: str, traditional: bool) -> None:
+    def _save_memory(self) -> None:
+        with self.controller.lock:
+            modes = dict(self.controller.app_modes)
+        config.save_memory(modes)
+
+    def _on_mode(self, mode: str, traditional: bool, source: str = "user") -> None:
         # Gọi từ luồng hook: đẩy việc chậm sang luồng giao diện để bàn phím không bị trễ
         def work() -> None:
             self.save_config()
@@ -65,7 +74,10 @@ class App:
                 self.tray.refresh()
             except Exception:
                 log.exception("Không cập nhật được biểu tượng khay")
-            if self.cfg.get("show_osd", True):
+            show = self.cfg.get("show_osd", True)
+            if source == "focus":
+                show = show and self.cfg.get("osd_on_focus", True)
+            if show:
                 self.ui.toast.flash(mode, traditional)
 
         self.ui.post(work)

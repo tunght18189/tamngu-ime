@@ -53,6 +53,27 @@ Khi đang gõ pinyin:
 Gõ tắt chữ đầu cũng được: `bjdx` → 北京大学. Gõ dài như `nihaoshijie` thì chọn dần từng cụm. Từ bạn hay chọn sẽ tự lên đầu danh sách.
 Ở chế độ 中, dấu câu tự đổi sang kiểu Trung Quốc: `,`→`，` `.`→`。` `?`→`？` `!`→`！` …
 
+## Ghi nhớ ngôn ngữ theo ứng dụng / cửa sổ
+
+Bộ gõ nhớ bạn dùng ngôn ngữ nào ở đâu và tự đổi khi bạn chuyển cửa sổ: nhắn Zalo bằng tiếng Việt, chuyển sang VS Code là về English, mở WeChat lại thành 中文. Biểu tượng khay và thông báo nhỏ giữa màn hình cho biết chế độ hiện tại.
+
+Chọn trong menu khay → **Ghi nhớ ngôn ngữ**:
+
+| Lựa chọn | Cách hoạt động |
+|---|---|
+| **Theo từng ứng dụng** (mặc định) | Mọi cửa sổ của cùng một ứng dụng dùng chung ngôn ngữ dùng lần gần nhất. Được lưu lại sau khi tắt máy. |
+| **Theo từng cửa sổ** | Mỗi cửa sổ nhớ riêng (vd hai cửa sổ Chrome khác nhau). Cửa sổ mới lấy theo lần gần nhất của ứng dụng đó. Phần nhớ theo cửa sổ mất khi thoát bộ gõ. |
+| **Tắt** | Dùng chung một chế độ cho mọi nơi. |
+
+- Ứng dụng chưa từng dùng thì giữ nguyên chế độ hiện tại.
+- Từ đang gõ dở bị huỷ khi chuyển cửa sổ, không nối sang cửa sổ mới.
+- Taskbar, Alt+Tab, menu Start… được bỏ qua, không làm đổi chế độ.
+- Ứng dụng Store (UWP) được nhận đúng tên thật, không bị gộp chung.
+- **Quên tất cả đã ghi nhớ** trong cùng menu để xoá sạch.
+- Muốn một ứng dụng **luôn** dùng một chế độ (vd game luôn English), thêm vào `app_rules` trong file cấu hình. Ứng dụng có quy tắc cố định thì không bị ghi đè khi bạn đổi tạm chế độ.
+
+Dữ liệu ghi nhớ nằm ở `%APPDATA%\TamNgu\app_modes.json` (tên ứng dụng → `en`/`vi`/`zh`), có thể sửa tay.
+
 ## Tiếng Việt – vài điểm hay
 
 - Gõ dấu tự do: `tieengs`, `tieesng`, `tiengse` đều ra **tiếng**.
@@ -76,6 +97,12 @@ Menu khay → **Mở file cấu hình** (`%APPDATA%\TamNgu\config.json`). Sửa 
   "zh_page_size": 7,             // số chữ mỗi trang (1-9)
   "zh_font_size": 14,
   "show_osd": true,              // hiện thông báo khi đổi chế độ
+  "remember_per": "app",         // app | window | off – ghi nhớ ngôn ngữ
+  "osd_on_focus": true,          // báo khi tự đổi chế độ lúc chuyển cửa sổ
+  "app_rules": {                 // ứng dụng luôn dùng một chế độ cố định
+    "valorant.exe": "en",
+    "wechat.exe": "zh"
+  },
   "hotkeys": {
     "cycle": "ctrl+shift+space",
     "english": "", "vietnamese": "", "chinese": "",
@@ -100,7 +127,7 @@ tamngu/
   pinyin.py      engine Pinyin + từ điển + ghi nhớ từ hay dùng
   controller.py  quyết định chặn phím / gửi chữ cho từng chế độ
   keys.py        mã phím, phân tích phím tắt
-  win32.py       hook bàn phím/chuột, SendInput, vị trí con trỏ (ctypes)
+  win32.py       hook bàn phím/chuột, theo dõi cửa sổ đang dùng, SendInput (ctypes)
   ui.py          cửa sổ chọn chữ Hán, thông báo đổi chế độ (Tkinter)
   tray.py        biểu tượng khay hệ thống (pystray)
   app.py         ghép mọi thứ lại, khởi động cùng Windows

@@ -26,6 +26,15 @@ DEFAULTS: dict = {
     "zh_font_size": 14,
     # Hiện thông báo nhỏ khi đổi chế độ
     "show_osd": True,
+    # Ghi nhớ ngôn ngữ dùng lần gần nhất:
+    #   "app"    = theo từng ứng dụng (vd: Zalo luôn tiếng Việt, VS Code luôn English)
+    #   "window" = theo từng cửa sổ (cửa sổ mới lấy theo ứng dụng của nó)
+    #   "off"    = không ghi nhớ, dùng chung một chế độ
+    "remember_per": "app",
+    # Hiện thông báo khi bộ gõ tự đổi chế độ lúc chuyển cửa sổ
+    "osd_on_focus": True,
+    # Ứng dụng luôn dùng một chế độ cố định, vd: {"valorant.exe": "en", "wechat.exe": "zh"}
+    "app_rules": {},
     # Phím tắt: tổ hợp ctrl / shift / alt / win + một phím
     # Tên phím: a-z, 0-9, space, f1-f12, `, tab, ...  Để "" nếu không dùng.
     "hotkeys": {
@@ -48,9 +57,14 @@ def config_path() -> str:
     return os.path.join(app_dir(), "config.json")
 
 
+FREE_FORM = {"app_rules"}  # khoá do người dùng tự đặt tên, giữ nguyên toàn bộ
+
+
 def _merge(dst: dict, src: dict) -> dict:
     for k, v in src.items():
-        if k in dst and isinstance(dst[k], dict) and isinstance(v, dict):
+        if k in FREE_FORM and isinstance(v, dict):
+            dst[k] = dict(v)
+        elif k in dst and isinstance(dst[k], dict) and isinstance(v, dict):
             _merge(dst[k], v)
         elif k in dst:
             dst[k] = v
@@ -77,5 +91,29 @@ def save(cfg: dict) -> None:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
         os.replace(tmp, config_path())
+    except OSError:
+        pass
+
+
+def memory_path() -> str:
+    return os.path.join(app_dir(), "app_modes.json")
+
+
+def load_memory() -> dict[str, str]:
+    try:
+        with open(memory_path(), encoding="utf-8") as f:
+            data = json.load(f)
+        return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_memory(modes: dict[str, str]) -> None:
+    try:
+        os.makedirs(app_dir(), exist_ok=True)
+        tmp = memory_path() + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(dict(sorted(modes.items())), f, ensure_ascii=False, indent=2)
+        os.replace(tmp, memory_path())
     except OSError:
         pass

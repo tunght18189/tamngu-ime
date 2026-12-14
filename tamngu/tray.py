@@ -45,6 +45,15 @@ class Tray:
             return pystray.MenuItem(label, lambda: ctl.set_mode(mode),
                                     checked=lambda _: ctl.mode == mode, radio=True)
 
+        def memory_item(label: str, scope: str) -> pystray.MenuItem:
+            def choose() -> None:
+                cfg["remember_per"] = scope
+                ctl.apply_config()
+                app.save_config()
+
+            return pystray.MenuItem(label, choose, radio=True,
+                                    checked=lambda _: cfg.get("remember_per", "app") == scope)
+
         menu = pystray.Menu(
             pystray.MenuItem("Đổi chế độ", lambda: ctl.cycle_mode(), default=True, visible=False),
             mode_item("English", "en"),
@@ -56,6 +65,13 @@ class Tray:
             pystray.MenuItem("Phồn thể 繁體", lambda: ctl.set_traditional(True),
                              checked=lambda _: bool(cfg.get("zh_traditional")), radio=True),
             pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Ghi nhớ ngôn ngữ", pystray.Menu(
+                memory_item("Theo từng ứng dụng", "app"),
+                memory_item("Theo từng cửa sổ", "window"),
+                memory_item("Tắt (dùng chung một chế độ)", "off"),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem("Quên tất cả đã ghi nhớ", lambda: ctl.forget_all()),
+            )),
             pystray.MenuItem("Đặt dấu kiểu mới (hoà, thuý)", self._toggle_tone,
                              checked=lambda _: cfg.get("tone_style") == "new"),
             pystray.MenuItem("Khởi động cùng Windows", self._toggle_autostart,
