@@ -150,12 +150,14 @@ py tools\build_dict.py --min-freq 10
 ```
 
 Mỗi lần push lên `main`, GitHub Actions chạy test trên Linux và Windows rồi build `TamNgu.exe`.
-Muốn có bản phát hành để tải ở mục Releases:
 
-```bat
-git tag v0.1.0
-git push origin v0.1.0
-```
+**Ra bản phát hành mới:**
+
+1. Tăng `__version__` trong `tamngu/__init__.py` (vd `0.3.0`) và push lên `main`.
+2. Trên GitHub: **Releases → Draft a new release** → *Choose a tag* gõ `v0.3.0` → *Create new tag* → viết ghi chú → **Publish release**.
+3. Khoảng 1–2 phút sau, GitHub Actions tự build và gắn `TamNgu.exe` vào bản phát hành đó.
+
+Hoặc từ máy tính: `git tag v0.3.0 && git push origin v0.3.0`.
 
 ## Giới hạn đã biết
 
