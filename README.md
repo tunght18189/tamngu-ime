@@ -29,7 +29,7 @@ pyw main.py
 
 ## Bảng điều khiển
 
-Chuột phải vào biểu tượng ở khay hệ thống → **Bảng điều khiển…** (giống bảng của Unikey). Có 5 thẻ:
+Chuột phải vào biểu tượng ở khay hệ thống → **Bảng điều khiển…** (giống bảng của Unikey). Có 6 thẻ:
 
 | Thẻ | Nội dung |
 |---|---|
@@ -38,6 +38,7 @@ Chuột phải vào biểu tượng ở khay hệ thống → **Bảng điều k
 | **Tiếng Việt** | Kiểu đặt dấu hòa/hoà, w → ư, tự khôi phục từ tiếng Anh |
 | **Tiếng Trung** | Giản thể / phồn thể, số chữ mỗi trang, cỡ chữ, dấu câu kiểu Trung |
 | **Ứng dụng** | Ứng dụng luôn dùng một ngôn ngữ cố định; xem và xoá các ứng dụng đã tự ghi nhớ |
+| **Ô nhập liệu** | Ngôn ngữ theo từng ô trong ứng dụng (Thunderbird: To/Subject English, nội dung Tiếng Việt) |
 
 Nút **OK / Huỷ / Áp dụng / Mặc định** như Unikey. Thay đổi có hiệu lực ngay, không cần khởi động lại.
 
@@ -96,6 +97,22 @@ Chọn trong menu khay → **Ghi nhớ ngôn ngữ**, hoặc **Bảng điều kh
 
 Dữ liệu ghi nhớ nằm ở `%APPDATA%\TamNgu\app_modes.json` (tên ứng dụng → `en`/`vi`/`zh`), có thể sửa tay.
 
+## Ngôn ngữ theo từng ô nhập liệu (vd soạn thư Thunderbird)
+
+Trong cùng một cửa sổ, bộ gõ đổi ngôn ngữ theo ô bạn đang nhập. Cài sẵn cho **Thunderbird**:
+
+| Ô | Ngôn ngữ |
+|---|---|
+| To, Cc, Bcc, Subject (ô một dòng) | English – gõ địa chỉ email không bị thành chữ Việt |
+| Nội dung thư (vùng soạn thảo) | Tiếng Việt |
+
+- Đổi ngôn ngữ bằng phím tắt khi đang ở một ô thì bộ gõ **nhớ riêng ô đó** (vd muốn Subject gõ tiếng Việt: bấm vào Subject, đổi sang tiếng Việt một lần là xong).
+- Thêm ứng dụng khác hoặc đổi ngôn ngữ mặc định ở **Bảng điều khiển → Ô nhập liệu**.
+- Bộ gõ nhận biết ô qua tính năng trợ năng (accessibility) của Windows. Lần đầu mở Thunderbird sau khi bật bộ gõ, có thể cần bấm vào một ô một lần để bộ gõ bắt đầu nhận diện.
+- Ứng dụng không cung cấp thông tin trợ năng thì không phân biệt được từng ô; khi đó vẫn dùng ghi nhớ theo ứng dụng/cửa sổ như bình thường.
+
+Đã kiểm tra tự động với Thunderbird thật trên máy Windows của GitHub Actions (`tests/test_thunderbird.py`).
+
 ## Tiếng Việt – vài điểm hay
 
 - Gõ dấu tự do: `tieengs`, `tieesng`, `tiengse` đều ra **tiếng**.
@@ -127,6 +144,9 @@ Mọi tuỳ chọn đều chỉnh được trong Bảng điều khiển. Nếu m
     "valorant.exe": "en",
     "wechat.exe": "zh"
   },
+  "field_apps": {                // ngôn ngữ theo ô nhập: single = ô một dòng, multi = vùng soạn thảo
+    "thunderbird.exe": {"single": "en", "multi": "vi"}
+  },
   "hotkeys": {
     "cycle": "ctrl+shift+space",
     "english": "", "vietnamese": "", "chinese": "",
@@ -153,6 +173,7 @@ tamngu/
   controller.py  quyết định chặn phím / gửi chữ cho từng chế độ
   keys.py        mã phím, phân tích phím tắt
   win32.py       hook bàn phím/chuột, theo dõi cửa sổ đang dùng, SendInput (ctypes)
+  a11y.py        nhận biết ô đang nhập qua Windows Accessibility (MSAA)
   ui.py          cửa sổ chọn chữ Hán, thông báo đổi chế độ (Tkinter)
   settings.py    Bảng điều khiển (Tkinter)
   tray.py        biểu tượng khay hệ thống (pystray)
