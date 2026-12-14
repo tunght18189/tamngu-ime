@@ -9,6 +9,19 @@ import pytest
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="chỉ chạy trên Windows")
 
 
+def _new_tk():
+    """Máy CI Windows đôi khi khởi tạo Tcl/Tk lỗi ngẫu nhiên: thử lại vài lần."""
+    import tkinter as tk
+
+    for attempt in range(4):
+        try:
+            return tk.Tk()
+        except tk.TclError:
+            if attempt == 3:
+                raise
+            time.sleep(0.5)
+
+
 def test_struct_sizes():
     from tamngu import win32
 
@@ -62,7 +75,7 @@ def test_end_to_end_vietnamese(tmp_path, monkeypatch):
     from tamngu import config, win32
     from tamngu.controller import Controller
 
-    root = tk.Tk()
+    root = _new_tk()
     entry = tk.Entry(root, width=40)
     entry.pack()
     root.update()
