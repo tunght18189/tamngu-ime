@@ -271,6 +271,7 @@ def test_fast_typing_under_load(tmp_path, monkeypatch):
             root.update()
         results["rảnh"] = (entry.get(), dict(hook.stats))
         entry.delete(0, "end")
+        ctl.reset()  # như khi người dùng bấm chuột vào ô
         root.update()
         hook.stats.update(keys=0, slow=0, max_ms=0.0)
         # 2) máy rất bận: một luồng Python khác chạy hết sức + Windows gỡ hook giữa chừng
@@ -283,7 +284,6 @@ def test_fast_typing_under_load(tmp_path, monkeypatch):
         while time.time() < end:
             root.update()
         results["bận"] = (entry.get(), dict(hook.stats))
-        text = results["bận"][0]
     finally:
         stop.set()
         hook.stop()
