@@ -159,7 +159,7 @@ Mọi tuỳ chọn đều chỉnh được trong Bảng điều khiển. Nếu m
 
 Phím tắt viết dạng `ctrl+alt+shift+win+<phím>` hoặc chỉ phím bổ trợ như `ctrl+shift`, phím là `a`–`z`, `0`–`9`, `space`, `f1`–`f12`, `` ` ``, `tab`… Để `""` nếu không dùng.
 
-Nhật ký lỗi: `%APPDATA%\TamNgu\tamngu.log`.
+Nhật ký lỗi: `%APPDATA%\TamNgu\tamngu.log`. Nếu thấy gõ bị trễ, mở file này: bộ gõ ghi lại mỗi lần một phím xử lý quá 40 ms, mỗi lần tự cài lại hook bàn phím, và thống kê thời gian xử lý phím khi thoát.
 
 ## Cách hoạt động
 
