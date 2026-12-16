@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import logging
 import os
+import time
 import threading
 from ctypes import wintypes
 from typing import Callable
@@ -82,6 +83,11 @@ WINEVENTPROC = ctypes.WINFUNCTYPE(None, wintypes.HANDLE, wintypes.DWORD, wintype
                                   wintypes.LONG, wintypes.LONG, wintypes.DWORD, wintypes.DWORD)
 WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
+WM_APP_REINSTALL = 0x8000 + 1  # WM_APP + 1: yêu cầu luồng hook cài lại hook
+THREAD_PRIORITY_TIME_CRITICAL = 15
+ABOVE_NORMAL_PRIORITY_CLASS = 0x00008000
+SLOW_KEY_MS = 40  # ghi log khi xử lý một phím lâu hơn mức này
+
 EVENT_SYSTEM_FOREGROUND = 0x0003
 EVENT_OBJECT_FOCUS = 0x8005
 WINEVENT_OUTOFCONTEXT = 0x0000
@@ -131,6 +137,27 @@ kernel32.GetModuleHandleW.restype = wintypes.HMODULE
 kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
 kernel32.CreateMutexW.restype = wintypes.HANDLE
 kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+kernel32.GetCurrentThread.restype = wintypes.HANDLE
+kernel32.SetThreadPriority.argtypes = [wintypes.HANDLE, ctypes.c_int]
+kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+kernel32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+kernel32.GetTickCount.restype = wintypes.DWORD
+
+
+class LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+
+user32.GetLastInputInfo.argtypes = [ctypes.POINTER(LASTINPUTINFO)]
+
+
+def last_input_tick() -> int:
+    """Thời điểm (GetTickCount) có thao tác bàn phím/chuột gần nhất trên máy."""
+    info = LASTINPUTINFO()
+    info.cbSize = ctypes.sizeof(LASTINPUTINFO)
+    if user32.GetLastInputInfo(ctypes.byref(info)):
+        return info.dwTime
+    return kernel32.GetTickCount()
 user32.SetWinEventHook.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.HMODULE, WINEVENTPROC,
                                    wintypes.DWORD, wintypes.DWORD, wintypes.DWORD]
 user32.SetWinEventHook.restype = wintypes.HANDLE
@@ -272,6 +299,14 @@ class InputHook:
         self.field_filter = field_filter or (lambda app: False)
         self._fields = None
         self._app_cache: dict[int, str] = {}
+        self._kb = None
+        self._ms = None
+        self._last_event_tick = 0  # lần cuối hook nhận được sự kiện
+        self._stopping = threading.Event()
+        self.reinstalls = 0
+        # thống kê thời gian xử lý phím (mili giây)
+        self.stats = {"keys": 0, "slow": 0, "max_ms": 0.0}
+        self._last_slow_log = 0.0
         self._thread: threading.Thread | None = None
         self._tid = 0
         self._ready = threading.Event()
@@ -289,16 +324,49 @@ class InputHook:
         self._ready.wait(5)
 
     def stop(self) -> None:
+        self._stopping.set()
         if self._tid:
             user32.PostThreadMessageW(self._tid, WM_QUIT, 0, 0)
 
+    def _install(self) -> None:
+        hmod = kernel32.GetModuleHandleW(None)
+        self._kb = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._kb_proc, hmod, 0)
+        self._ms = user32.SetWindowsHookExW(WH_MOUSE_LL, self._ms_proc, hmod, 0)
+        if not self._kb:
+            log.error("Không cài được keyboard hook (lỗi %d)", ctypes.get_last_error())
+        self._last_event_tick = kernel32.GetTickCount()
+
+    def _uninstall(self) -> None:
+        if self._kb:
+            user32.UnhookWindowsHookEx(self._kb)
+        if self._ms:
+            user32.UnhookWindowsHookEx(self._ms)
+        self._kb = self._ms = None
+
+    def request_reinstall(self) -> None:
+        if self._tid:
+            user32.PostThreadMessageW(self._tid, WM_APP_REINSTALL, 0, 0)
+
+    def _watchdog(self) -> None:
+        """Windows tự gỡ hook nếu có lần xử lý phím quá lâu (vd máy đang rất bận).
+        Khi thấy máy có thao tác bàn phím/chuột mà hook không nhận được, cài lại hook."""
+        last_fix = 0.0
+        while not self._stopping.wait(2.0):
+            try:
+                gap = (last_input_tick() - self._last_event_tick) & 0xFFFFFFFF
+                if 1500 < gap < 0x80000000 and time.monotonic() - last_fix > 10:
+                    last_fix = time.monotonic()
+                    log.warning("Hook bàn phím không nhận được phím (%d ms) – cài lại", gap)
+                    self.request_reinstall()
+            except Exception:
+                log.exception("Lỗi watchdog")
+
     def _run(self) -> None:
         self._tid = kernel32.GetCurrentThreadId()
-        hmod = kernel32.GetModuleHandleW(None)
-        kb = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._kb_proc, hmod, 0)
-        ms = user32.SetWindowsHookExW(WH_MOUSE_LL, self._ms_proc, hmod, 0)
-        if not kb:
-            log.error("Không cài được keyboard hook (lỗi %d)", ctypes.get_last_error())
+        # luồng xử lý phím được ưu tiên cao nhất để không bị trễ khi máy bận
+        kernel32.SetThreadPriority(kernel32.GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL)
+        self._install()
+        threading.Thread(target=self._watchdog, name="hook-watchdog", daemon=True).start()
         fg = None
         if self.on_focus:
             fg = user32.SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None,
@@ -317,12 +385,17 @@ class InputHook:
         self._ready.set()
         msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            if msg.message == WM_APP_REINSTALL and not msg.hWnd:
+                self._uninstall()
+                self._install()
+                self.reinstalls += 1
+                continue
             user32.TranslateMessage(ctypes.byref(msg))
             user32.DispatchMessageW(ctypes.byref(msg))
-        if kb:
-            user32.UnhookWindowsHookEx(kb)
-        if ms:
-            user32.UnhookWindowsHookEx(ms)
+        self._uninstall()
+        s = self.stats
+        log.info("Thống kê phím: %d phím, %d phím chậm (>%d ms), lâu nhất %.1f ms, cài lại hook %d lần",
+                 s["keys"], s["slow"], SLOW_KEY_MS, s["max_ms"], self.reinstalls)
         if fg:
             user32.UnhookWinEvent(fg)
         if of:
@@ -375,6 +448,25 @@ class InputHook:
         return bool(self._mods & group)
 
     def _keyboard(self, code: int, wparam: int, lparam: int) -> int:
+        self._last_event_tick = kernel32.GetTickCount()
+        if code != HC_ACTION:
+            return user32.CallNextHookEx(None, code, wparam, lparam)
+        t0 = time.perf_counter()
+        try:
+            return self._keyboard_inner(code, wparam, lparam)
+        finally:
+            ms = (time.perf_counter() - t0) * 1000
+            st = self.stats
+            st["keys"] += 1
+            if ms > st["max_ms"]:
+                st["max_ms"] = ms
+            if ms > SLOW_KEY_MS:
+                st["slow"] += 1
+                if t0 - self._last_slow_log > 10:
+                    self._last_slow_log = t0
+                    log.warning("Xử lý phím chậm: %.0f ms", ms)
+
+    def _keyboard_inner(self, code: int, wparam: int, lparam: int) -> int:
         if code == HC_ACTION:
             kb = ctypes.cast(lparam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
             if kb.dwExtraInfo != MAGIC:
@@ -412,6 +504,7 @@ class InputHook:
         return user32.CallNextHookEx(None, code, wparam, lparam)
 
     def _mouse(self, code: int, wparam: int, lparam: int) -> int:
+        self._last_event_tick = kernel32.GetTickCount()
         if code == HC_ACTION and wparam in (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN):
             try:
                 self.on_click()
@@ -475,3 +568,11 @@ def set_dpi_aware() -> None:
 
 def message_box(text: str, title: str = "Tam Ngữ IME") -> None:
     user32.MessageBoxW(None, text, title, 0x40)
+
+
+def boost_process_priority() -> None:
+    """Ưu tiên tiến trình bộ gõ hơn ứng dụng thường, để gõ không bị trễ khi máy bận."""
+    try:
+        kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS)
+    except OSError:
+        pass

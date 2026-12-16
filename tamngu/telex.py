@@ -274,7 +274,12 @@ class TelexEngine:
                 if bases[i] == "u":
                     st.chars[i][0] = "ư"
                     return
-            st.append(key)
+            # Không có a/o/u để thêm dấu: w thành chữ ư mới, vd "giw" -> "giư" (giữ, giữa)
+            if self.w_as_u:
+                st.w_index = len(st.chars)
+                st.chars.append(["ư", key.isupper()])
+            else:
+                st.append(key)
             return
 
         # --- đ: dd

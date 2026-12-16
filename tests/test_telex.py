@@ -68,6 +68,13 @@ def type_word(keys, **kw):
         ("ddaay", "đây"),
         ("gioongs", "giống"),
         ("nuwowcs", "nước"),
+        ("giwx", "giữ"),
+        ("giwax", "giữa"),
+        ("Giwx", "Giữ"),
+        ("giww", "giw"),
+        ("giwf", "giừ"),
+        ("iw", "iw"),
+        ("kiw", "kiw"),
     ],
 )
 def test_words(keys, expected):

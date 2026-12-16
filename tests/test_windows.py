@@ -207,3 +207,79 @@ def test_settings_window(tmp_path, monkeypatch):
         w.close()
     finally:
         root.destroy()
+
+
+FAST_TEXT_KEYS = ("Tooi ddang gox tieengs Vieetj raast nhanh vaf khoong bij maast daau "
+                  "giwx nguowif truwowngf hocj dduwowcj khoer")
+FAST_TEXT = ("Tôi đang gõ tiếng Việt rất nhanh và không bị mất dấu "
+             "giữ người trường học được khỏe")
+
+
+def _type_fast(win32, root, keys, gap):
+    for ch in keys:
+        _tap(win32, 0x20 if ch == " " else ord(ch.upper()), shift=ch.isupper())
+        end = time.perf_counter() + gap
+        while time.perf_counter() < end:
+            root.update()
+
+
+def test_fast_typing_under_load(tmp_path, monkeypatch):
+    """Gõ cực nhanh (5 ms/phím) khi máy bận tạo rác bộ nhớ: không được mất dấu."""
+    import gc
+    import threading
+    import tkinter as tk
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    from tamngu import config, win32
+    from tamngu.app import freeze_memory
+    from tamngu.controller import Controller
+    from tamngu.pinyin import PinyinDict, default_dict_path
+
+    monkeypatch.setattr(win32, "_OWN_PID", -1)
+    old_switch = sys.getswitchinterval()
+    sys.setswitchinterval(0.001)
+    root = _new_tk()
+    entry = tk.Entry(root, width=120)
+    entry.pack()
+    root.update()
+    root.lift()
+    root.attributes("-topmost", True)
+    root.focus_force()
+    entry.focus_force()
+    root.update()
+
+    cfg = copy.deepcopy(config.DEFAULTS)
+    cfg["last_mode"] = "vi"
+    ctl = Controller(cfg, win32.Sender())
+    ctl.set_dictionary(PinyinDict(default_dict_path()))  # bộ nhớ lớn như khi chạy thật
+    freeze_memory()
+    hook = win32.InputHook(ctl.handle_key, ctl.reset)
+    hook.start()
+
+    stop = threading.Event()
+
+    def make_garbage():
+        while not stop.is_set():
+            sum(len(d["a"]) for d in [{"a": [i, str(i)]} for i in range(20000)])
+
+    busy = threading.Thread(target=make_garbage, daemon=True)
+    busy.start()
+    try:
+        _type_fast(win32, root, FAST_TEXT_KEYS[:40], 0.005)
+        hook.request_reinstall()  # giả lập Windows gỡ hook giữa chừng, bộ gõ tự cài lại
+        _type_fast(win32, root, FAST_TEXT_KEYS[40:], 0.005)
+        end = time.time() + 1.0
+        while time.time() < end:
+            root.update()
+        text = entry.get()
+    finally:
+        stop.set()
+        hook.stop()
+        root.destroy()
+        sys.setswitchinterval(old_switch)
+        gc.unfreeze()
+    print(f"\n  Kết quả: {text!r}\n  Thống kê hook: {hook.stats}, cài lại {hook.reinstalls} lần")
+    if text == "":
+        pytest.skip("Cửa sổ test không nhận được focus trên máy CI")
+    assert text == FAST_TEXT
+    assert hook.reinstalls == 1

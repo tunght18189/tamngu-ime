@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import logging
 import os
 import sys
@@ -68,6 +69,7 @@ class App:
             log.info("Đã nạp từ điển pinyin: %d mục", len(d.keys))
         except Exception:
             log.exception("Không nạp được từ điển pinyin")
+        freeze_memory()
 
     def _save_memory(self) -> None:
         with self.controller.lock:
@@ -176,6 +178,14 @@ class App:
                     pass
 
 
+def freeze_memory() -> None:
+    """Từ điển có hàng trăm nghìn đối tượng sống suốt chương trình. Nếu để bộ dọn rác
+    của Python quét chúng, mỗi lần quét làm treo mọi luồng vài chục mili giây – đủ để
+    phím bị trễ hoặc Windows bỏ qua bộ gõ. gc.freeze() loại chúng khỏi các lần quét."""
+    gc.collect()
+    gc.freeze()
+
+
 def main() -> None:
     if sys.platform != "win32":
         print("Tam Ngữ IME chỉ chạy trên Windows.")
@@ -191,4 +201,9 @@ def main() -> None:
         win32.message_box("Tam Ngữ IME đang chạy rồi (xem biểu tượng ở khay hệ thống).")
         return
     win32.set_dpi_aware()
-    App().run()
+    win32.boost_process_priority()
+    # luồng xử lý phím được nhận GIL nhanh hơn (mặc định chờ tới 5 ms)
+    sys.setswitchinterval(0.001)
+    app = App()
+    freeze_memory()
+    app.run()
