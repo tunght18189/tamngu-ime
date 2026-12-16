@@ -209,7 +209,7 @@ def test_settings_window(tmp_path, monkeypatch):
         root.destroy()
 
 
-FAST_TEXT_KEYS = ("Tooi ddang gox tieengs Vieetj raast nhanh vaf khoong bij maast daau "
+FAST_TEXT_KEYS = ("Tooi ddang gox tieengs Vieetj raast nhanh vaf khoong bij maast daaus "
                   "giwx nguowif truwowngf hocj dduwowcj khoer")
 FAST_TEXT = ("Tôi đang gõ tiếng Việt rất nhanh và không bị mất dấu "
              "giữ người trường học được khỏe")
@@ -262,24 +262,38 @@ def test_fast_typing_under_load(tmp_path, monkeypatch):
         while not stop.is_set():
             sum(len(d["a"]) for d in [{"a": [i, str(i)]} for i in range(20000)])
 
-    busy = threading.Thread(target=make_garbage, daemon=True)
-    busy.start()
+    results = {}
     try:
-        _type_fast(win32, root, FAST_TEXT_KEYS[:40], 0.005)
-        hook.request_reinstall()  # giả lập Windows gỡ hook giữa chừng, bộ gõ tự cài lại
-        _type_fast(win32, root, FAST_TEXT_KEYS[40:], 0.005)
+        # 1) máy rảnh – giống khi dùng bình thường
+        _type_fast(win32, root, FAST_TEXT_KEYS, 0.005)
         end = time.time() + 1.0
         while time.time() < end:
             root.update()
-        text = entry.get()
+        results["rảnh"] = (entry.get(), dict(hook.stats))
+        entry.delete(0, "end")
+        root.update()
+        hook.stats.update(keys=0, slow=0, max_ms=0.0)
+        # 2) máy rất bận: một luồng Python khác chạy hết sức + Windows gỡ hook giữa chừng
+        busy = threading.Thread(target=make_garbage, daemon=True)
+        busy.start()
+        _type_fast(win32, root, FAST_TEXT_KEYS[:40], 0.005)
+        hook.request_reinstall()
+        _type_fast(win32, root, FAST_TEXT_KEYS[40:], 0.005)
+        end = time.time() + 1.5
+        while time.time() < end:
+            root.update()
+        results["bận"] = (entry.get(), dict(hook.stats))
+        text = results["bận"][0]
     finally:
         stop.set()
         hook.stop()
         root.destroy()
         sys.setswitchinterval(old_switch)
         gc.unfreeze()
-    print(f"\n  Kết quả: {text!r}\n  Thống kê hook: {hook.stats}, cài lại {hook.reinstalls} lần")
-    if text == "":
+    for k, (t, st) in results.items():
+        print(f"\n  Máy {k}: {t!r}\n  Thống kê: {st}")
+    if results.get("rảnh", ("",))[0] == "":
         pytest.skip("Cửa sổ test không nhận được focus trên máy CI")
-    assert text == FAST_TEXT
+    assert results["rảnh"][0] == FAST_TEXT
+    assert results["bận"][0] == FAST_TEXT
     assert hook.reinstalls == 1
